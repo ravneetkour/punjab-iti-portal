@@ -7,7 +7,7 @@
 const LOCAL_STORAGE_KEY = 'punjab_iti_students_v1';
 const CLOUD_API_STORAGE_KEY = 'punjab_iti_cloud_url';
 const STATIC_ADMIN_KEY = 'punjab_iti_admin_creds';
-const DEFAULT_CLOUD_API_URL = ''; // Optional: paste Google Apps Script / Render URL here for static GitHub Pages
+const DEFAULT_CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwXDfLEeaUXYZ8wHVhmCNE6aMfjTK8_SKVCNHV5EdVT8JyP9eCAZ74fyclChBFL4cLA/exec';
 const DEFAULT_ADMIN_USER = 'admin';
 const DEFAULT_ADMIN_SHA256 = '6e8f6e82ffed0505a478332af46a4def51713c2f4b0699fb0d534d79bc8bcdaf';
 
@@ -22,9 +22,25 @@ let _usingLocalFallback = false;
 let adminToken = sessionStorage.getItem('punjab_iti_admin_token') || '';
 let currentAdminUser = sessionStorage.getItem('punjab_iti_admin_user') || '';
 
+function isLocalServer() {
+  return location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+}
+
 function getApiBase() {
-  const saved = (localStorage.getItem(CLOUD_API_STORAGE_KEY) || DEFAULT_CLOUD_API_URL || '').trim().replace(/\/+$/, '');
-  return saved;
+  const override = (localStorage.getItem(CLOUD_API_STORAGE_KEY) || '').trim();
+  if (override) return override.replace(/\/+$/, '');
+  if (isLocalServer()) return '';
+  return (DEFAULT_CLOUD_API_URL || '').trim().replace(/\/+$/, '');
+}
+
+function maskAadhaar(val) {
+  const s = String(val || '').trim();
+  return s.length >= 4 ? `XXXX-XXXX-${s.slice(-4)}` : '—';
+}
+
+function maskMobile(val) {
+  const s = String(val || '').trim();
+  return s.length >= 6 ? `${s.slice(0, 2)}XXXXXX${s.slice(-2)}` : '—';
 }
 
 function authHeaders(extra = {}) {
@@ -1117,7 +1133,9 @@ function renderFilteredListView() {
     tbody.innerHTML = '<tr><td colspan="10" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
     return;
   }
-  tbody.innerHTML = filteredStudents.map((s, idx) => `
+  tbody.innerHTML = filteredStudents.map((s, idx) => {
+    const shownMob = adminToken ? escapeHtml(s.mobile || '—') : escapeHtml(maskMobile(s.mobile));
+    return `
     <tr>
       <td>${idx + 1}</td>
       <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
@@ -1127,12 +1145,13 @@ function renderFilteredListView() {
       <td>${escapeHtml(s.tradeCode || s.tradeName)}</td>
       <td>${escapeHtml(s.category)} / ${escapeHtml(s.gender)}</td>
       <td>${escapeHtml(s.prnNo || '—')} / ${escapeHtml(s.apaarNo || '—')}</td>
-      <td>${escapeHtml(s.mobile)}</td>
+      <td>${shownMob}</td>
       <td style="text-align:center; white-space:nowrap;">
         <button class="btn-view" onclick="viewStudentModal('${escapeHtml(s.id)}')">👁 View</button>
         ${adminToken ? `<button class="btn-pdf" onclick="openEditModal('${escapeHtml(s.id)}')">✏️ Edit</button>` : ''}
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 // ── EXPORTS (EXCEL & CSV) ───────────────────────────────────────
@@ -1401,6 +1420,21 @@ function exportAllJsonBackup() {
   link.click();
 }
 
+async function seed25ToCloud() {
+  const seeds = getDefaultSeedStudents();
+  if (!confirm(`Add ${seeds.length} initial ITI slots (Rupnagar 16, S.A.S Nagar 6, SBS Nagar 3) to your database?`)) return;
+  let added = 0;
+  for (const s of seeds) {
+    await createStudentRecord(s);
+    added++;
+  }
+  await fetchStudents(true);
+  renderAdminTable();
+  renderDashboard(allStudents);
+  applyClassification();
+  alert(`✅ Added ${added} ITI student slots!`);
+}
+
 async function adminClearAllRecords() {
   if (!confirm('Are you sure you want to delete ALL student records? This cannot be undone.')) return;
   if (!_usingLocalFallback && !getApiBase().includes('script.google.com')) {
@@ -1441,8 +1475,9 @@ async function handleBulkImport() {
 
     if (!Array.isArray(records) || !records.length) throw new Error('No rows found in file.');
 
-    if (!_usingLocalFallback) {
-      const res = await fetch(`${getApiBase()}/api/students/import`, {
+    const base = getApiBase();
+    if (!_usingLocalFallback && !base.includes('script.google.com')) {
+      const res = await fetch(`${base}/api/students/import`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ records })
@@ -1451,10 +1486,14 @@ async function handleBulkImport() {
       if (!res.ok) throw new Error(json.message || 'Import failed');
       msg.textContent = `✅ Imported ${json.inserted} student records!`;
     } else {
+      let okCount = 0;
       for (const r of records) {
-        if (r.name && r.district) await createStudentRecord(r);
+        if (r.name && r.district) {
+          await createStudentRecord(r);
+          okCount++;
+        }
       }
-      msg.textContent = `✅ Imported ${records.length} student records locally!`;
+      msg.textContent = `✅ Imported ${okCount} student records!`;
     }
 
     await fetchStudents(true);
@@ -1553,13 +1592,13 @@ function viewStudentModal(id) {
       <div class="col-md-6"><strong>District:</strong> ${escapeHtml(s.district)}</div>
       <div class="col-md-6"><strong>ITI Institute:</strong> ${escapeHtml(s.itiName)} (${escapeHtml(s.itiType)})</div>
       <div class="col-md-12"><strong>Trade:</strong> ${escapeHtml(s.tradeName)}</div>
-      <div class="col-md-4"><strong>Aadhaar:</strong> ${escapeHtml(s.aadhaar || '—')}</div>
+      <div class="col-md-4"><strong>Aadhaar:</strong> ${adminToken ? escapeHtml(s.aadhaar || '—') : escapeHtml(maskAadhaar(s.aadhaar))}</div>
       <div class="col-md-4"><strong>PRN (SIDH):</strong> ${escapeHtml(s.prnNo || '—')}</div>
       <div class="col-md-4"><strong>APAAR ID:</strong> ${escapeHtml(s.apaarNo || '—')}</div>
       <div class="col-md-4"><strong>Area Type:</strong> ${escapeHtml(s.areaType)}</div>
       <div class="col-md-4"><strong>Career Goal:</strong> ${escapeHtml(s.careerGoal)}</div>
-      <div class="col-md-4"><strong>Mobile:</strong> ${escapeHtml(s.mobile)}</div>
-      <div class="col-md-12"><strong>Email:</strong> ${escapeHtml(s.email || '—')}</div>
+      <div class="col-md-4"><strong>Mobile:</strong> ${adminToken ? escapeHtml(s.mobile || '—') : escapeHtml(maskMobile(s.mobile))}</div>
+      <div class="col-md-12"><strong>Email:</strong> ${adminToken ? escapeHtml(s.email || '—') : '—'}</div>
       <div class="col-12"><strong>Address:</strong> ${escapeHtml(s.address)} ${s.pinCode ? `- ${escapeHtml(s.pinCode)}` : ''}</div>
     </div>`;
   document.getElementById('modalEditStudentBtn').classList.toggle('d-none', !adminToken);
