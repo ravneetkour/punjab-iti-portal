@@ -25,9 +25,9 @@
   <header class="portal-header">
     <div class="header-inner">
       <div class="header-logos">
-        <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI Emblem">
+        <img src="assets/dte-logo.jpeg" alt="Govt. of Punjab DTE Logo" class="logo-dte">
         <div class="header-divider"></div>
-        <img src="assets/skill-emblem.svg" alt="NCVT SCVT Skill Emblem">
+        <img src="assets/nielit-logo.jpeg" alt="NIELIT Logo" class="logo-nielit">
       </div>
 
       <div class="header-text">
@@ -106,7 +106,10 @@
               <span>Punjab ITIs &times; All 23 Districts</span>
             </div>
 
-            <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI Portal" class="hero-logo-img">
+            <div class="hero-logos-row">
+              <img src="assets/dte-logo.jpeg" alt="Govt. of Punjab DTE Emblem" class="hero-logo-img">
+              <img src="assets/nielit-logo.jpeg" alt="NIELIT Logo" class="hero-logo-nielit">
+            </div>
 
             <h1 class="hero-title">
               Punjab ITI <span class="title-accent">Student Data &amp; Classification</span> Portal
@@ -161,13 +164,13 @@
             <div class="feat-card feat-card--blue">
               <div class="feat-icon-wrap">📝</div>
               <h3 class="feat-title">Basic Student Details</h3>
-              <p class="feat-desc">Captures District, ITI, Trade, Roll No., Personal &amp; Parent Info, Category, Qualification, Rural/Urban area, Contact &amp; Career Goal.</p>
+              <p class="feat-desc">Captures District, ITI, Trade, Aadhaar, SIDH PRN, APAAR ID, Rural/Urban area, Contact &amp; Career Goal in one guided form.</p>
               <span class="feat-tag">Guided Form</span>
             </div>
             <div class="feat-card feat-card--orange">
               <div class="feat-icon-wrap">📊</div>
               <h3 class="feat-title">Instant Classification</h3>
-              <p class="feat-desc">Group students effortlessly by District, Trade, Category (SC/BC/OBC/Gen/EWS), Gender, Qualification, or Rural/Urban in one click.</p>
+              <p class="feat-desc">Group students effortlessly by District, Trade, Category (SC/BC/OBC/Gen/EWS), Gender, or Rural/Urban in one click.</p>
               <span class="feat-tag">Smart Pivot</span>
             </div>
             <div class="feat-card feat-card--green">
@@ -189,10 +192,10 @@
               <span class="feat-tag">Excel / CSV</span>
             </div>
             <div class="feat-card feat-card--red">
-              <div class="feat-icon-wrap">📄</div>
-              <h3 class="feat-title">A4 Student Profile PDF</h3>
-              <p class="feat-desc">Download an official A4 registration slip with photo, digital signature, trade details, and unique Submission ID.</p>
-              <span class="feat-tag">PDF Slip</span>
+              <div class="feat-icon-wrap">📸</div>
+              <h3 class="feat-title">Profile Photo &amp; A4 PDF</h3>
+              <p class="feat-desc">Upload any profile photograph or capture a live selfie using your camera, then download your A4 Registration Slip.</p>
+              <span class="feat-tag">Camera + PDF</span>
             </div>
           </div>
         </div>
@@ -313,8 +316,8 @@
             <div class="steps-row">
               <div class="step-item active" id="step1"><div class="step-dot">1</div><span class="step-label">ITI &amp; Trade</span></div>
               <div class="step-item" id="step2"><div class="step-dot">2</div><span class="step-label">Personal</span></div>
-              <div class="step-item" id="step3"><div class="step-dot">3</div><span class="step-label">Academic &amp; Contact</span></div>
-              <div class="step-item" id="step4"><div class="step-dot">4</div><span class="step-label">Photo &amp; Sign</span></div>
+              <div class="step-item" id="step3"><div class="step-dot">3</div><span class="step-label">PRN &amp; Contact</span></div>
+              <div class="step-item" id="step4"><div class="step-dot">4</div><span class="step-label">Profile Photo</span></div>
               <div class="step-item" id="step5"><div class="step-dot">✓</div><span class="step-label">Submit</span></div>
             </div>
           </div>
@@ -354,14 +357,10 @@
                   </div>
 
                   <!-- Custom ITI Name (shown if "OTHER" selected) -->
-                  <div class="col-md-8 d-none" id="customItiWrap">
+                  <div class="col-12 d-none" id="customItiWrap">
                     <label class="form-label">Enter Custom ITI Name <span class="req">*</span></label>
                     <input type="text" class="form-control" id="customItiName" placeholder="e.g. Govt. ITI / Private ITI Full Name">
                     <span class="field-error hidden" id="err-customIti">Please enter your ITI name.</span>
-                  </div>
-                  <div class="col-md-4">
-                    <label class="form-label">ITI Code</label>
-                    <input type="text" class="form-control" id="itiCode" placeholder="Auto-filled or optional">
                   </div>
 
                   <div class="col-md-7">
@@ -519,31 +518,42 @@
                 </div>
               </div>
 
-              <!-- SECTION 4: Photo & Signature -->
+              <!-- SECTION 4: Profile Photo (Upload or Live Camera Capture) -->
               <div class="section-block">
                 <div class="section-header">
                   <div class="step-num">4</div>
-                  <h5>Student Photo &amp; Digital Signature <span style="font-size:10.5px; font-weight:500; opacity:0.85;">(Optional for quick entry)</span></h5>
+                  <h5>Profile Photo — Upload Photograph or Live Camera Capture</h5>
                 </div>
-                <div class="row g-4">
-                  <div class="col-md-6">
-                    <label class="form-label">Passport Photo <span class="info-tag">Max 2MB · JPG/PNG</span></label>
-                    <div class="photo-upload-zone" id="photoZone">
+                <div class="row g-3 align-items-stretch">
+                  <div class="col-md-4 d-flex flex-column">
+                    <label class="form-label">Upload Photograph <span class="info-tag">Any Size · JPG/PNG</span></label>
+                    <div class="photo-upload-zone flex-grow-1 d-flex flex-column justify-content-center" id="photoZone">
                       <input type="file" id="photoInput" accept="image/*">
                       <div class="photo-upload-icon">🖼️</div>
                       <p><strong>Click to upload</strong> or drag &amp; drop</p>
-                      <div class="upload-name" id="uploadName"></div>
-                      <img class="photo-preview-img" id="photoPreview" alt="Preview">
+                      <p class="mt-1" style="font-size:11px;">Accepts any photograph size (auto-fitted for profile &amp; PDF)</p>
                     </div>
                   </div>
-                  <div class="col-md-6">
-                    <label class="form-label">Student Signature <span class="info-tag">Draw with mouse/touch</span></label>
-                    <div class="sig-wrapper" id="sigWrapper">
-                      <canvas id="canvas-sig" width="460" height="120"></canvas>
-                      <div class="sig-footer">
-                        <small>✏️ Sign in the box above</small>
-                        <button type="button" class="btn-clear-sig" onclick="clearSignature()">🗑 Clear</button>
+                  <div class="col-md-5 d-flex flex-column">
+                    <label class="form-label">Live Camera Capture <span class="info-tag">Profile Camera</span></label>
+                    <div class="camera-box flex-grow-1 d-flex flex-column justify-content-center">
+                      <div class="d-flex gap-2 justify-content-center flex-wrap">
+                        <button type="button" class="btn-view" id="openCamBtn" onclick="startCamera()">📷 Open Camera</button>
+                        <button type="button" class="btn-excel d-none" id="snapCamBtn" onclick="captureCameraPhoto()">📸 Capture Photo</button>
+                        <button type="button" class="btn-del d-none" id="closeCamBtn" onclick="stopCamera()">✖ Close</button>
                       </div>
+                      <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
+                      <canvas id="cameraCanvas" class="d-none"></canvas>
+                      <div id="cameraStatus" class="small fw-semibold mt-2 text-muted">Click "Open Camera" to take a live profile photo.</div>
+                    </div>
+                  </div>
+                  <div class="col-md-3 d-flex flex-column">
+                    <label class="form-label">Profile Preview</label>
+                    <div class="photo-preview-card flex-grow-1 d-flex flex-column justify-content-center align-items-center">
+                      <img class="photo-preview-img" id="photoPreview" alt="Profile Preview">
+                      <div id="noPhotoLabel" class="small fw-semibold text-muted">No photo selected yet</div>
+                      <div class="upload-name" id="uploadName"></div>
+                      <button type="button" class="btn-del mt-2 d-none" id="clearPhotoBtn" onclick="clearProfilePhoto()">🗑 Remove Photo</button>
                     </div>
                   </div>
                 </div>
@@ -862,7 +872,6 @@
                   <th style="width:48px;">#</th>
                   <th>ITI Name</th>
                   <th>District</th>
-                  <th>ITI Code</th>
                   <th>Type</th>
                   <th>Students</th>
                   <th>Active Trades</th>
@@ -943,13 +952,13 @@
     <div id="pdfTemplate" style="width:794px;height:1122px;overflow:hidden;background:#fff;color:#18233f;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;">
       <div style="height:8px;background:linear-gradient(90deg,#172d6b 0%,#f47920 55%,#2d8c3e 100%);"></div>
       <div style="padding:14px 24px;border-bottom:2px solid #172d6b;background:#f5f8fd;display:flex;align-items:center;gap:14px;">
-        <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI" style="width:68px;height:68px;">
+        <img src="assets/dte-logo.jpeg" alt="DTE Punjab" style="width:68px;height:68px;border-radius:50%;object-fit:contain;background:#fff;padding:2px;border:1px solid #cbd6e7;">
         <div style="flex:1;text-align:center;">
           <div style="font-size:15px;font-weight:800;color:#172d6b;">Department of Technical Education &amp; Industrial Training, Punjab</div>
           <div style="font-size:9px;color:#56627a;margin-top:2px;letter-spacing:0.6px;text-transform:uppercase;">Punjab ITI Student Information &amp; Classification Portal</div>
           <div style="margin:7px auto 3px;display:inline-block;background:#172d6b;color:#fff;padding:4px 18px;border-radius:3px;font-size:10.5px;font-weight:800;letter-spacing:1.4px;">STUDENT REGISTRATION SLIP</div>
         </div>
-        <img src="assets/skill-emblem.svg" alt="Skill Emblem" style="width:68px;height:68px;">
+        <img src="assets/nielit-logo.jpeg" alt="NIELIT" style="height:54px;width:auto;max-width:165px;object-fit:contain;background:#fff;padding:4px 8px;border-radius:6px;border:1px solid #cbd6e7;">
       </div>
 
       <div style="margin:12px 24px 0;border:1px solid #cfd8e8;display:grid;grid-template-columns:1fr 1fr 1fr;">
@@ -990,7 +999,7 @@
           <div style="background:#f47920;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">02 &nbsp; ITI &amp; TRADE CLASSIFICATION DETAILS</div>
           <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
             <tr style="background:#fff9f3;"><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Name</td><td id="pdfItiName" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:800;color:#172d6b;"></td></tr>
-            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Type / Code</td><td id="pdfItiTypeCode" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
+            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Type</td><td id="pdfItiType" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
             <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Trade / Course</td><td id="pdfTrade" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;"></td></tr>
             <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">PRN No. (SIDH)</td><td id="pdfPrnNo" style="width:30%;padding:8px 10px;border:1px solid #f1d8c0;"></td><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">APAAR ID</td><td id="pdfApaarNo" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
             <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Career Goal</td><td id="pdfCareer" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
@@ -1007,18 +1016,9 @@
         </div>
 
         <div style="border:1px solid #cbd6e7;flex:1;display:flex;flex-direction:column;">
-          <div style="background:#172d6b;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">04 &nbsp; DECLARATION &amp; STUDENT SIGNATURE</div>
-          <div style="padding:14px 16px;display:flex;gap:18px;align-items:flex-end;flex:1;background:#fafcff;">
-            <div style="flex:1;font-size:11px;line-height:1.65;color:#364157;">
-              <strong>Declaration:</strong> I hereby declare that the student details furnished above are true and accurate for Punjab ITI student classification, apprenticeship, and placement records.
-            </div>
-            <div style="width:200px;text-align:center;">
-              <div style="height:80px;border:1.5px solid #172d6b;background:#fff;display:flex;align-items:center;justify-content:center;">
-                <img id="pdfSig" src="" alt="Signature" style="max-width:194px;max-height:74px;display:none;">
-                <div id="pdfSigPlaceholder" style="font-size:8px;color:#8a95a8;">SIGNATURE NOT CAPTURED</div>
-              </div>
-              <div style="font-size:8.5px;font-weight:700;color:#172d6b;margin-top:4px;">Student's Signature</div>
-            </div>
+          <div style="background:#172d6b;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">04 &nbsp; STUDENT DECLARATION</div>
+          <div style="padding:16px 18px;background:#fafcff;flex:1;font-size:11.5px;line-height:1.7;color:#364157;">
+            <strong>Declaration:</strong> I hereby declare that the student details and profile photograph furnished above are true and accurate for Punjab ITI student classification, apprenticeship, and placement records.
           </div>
         </div>
       </div>
@@ -1206,11 +1206,11 @@
     <div class="success-inner">
       <div class="success-circle">✓</div>
       <h2 class="fw-bold mb-2">Student Registered Successfully! 🎉</h2>
-      <p style="color:rgba(255,255,255,0.8); font-size:14px;">
+      <p style="color:rgba(255,255,255,0.84); font-size:14px;">
         Student details have been saved and added to the Punjab ITI Classification Database.
       </p>
       <div class="success-id-card">
-        <div style="font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:rgba(255,255,255,0.6);">Submission ID</div>
+        <div style="font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:rgba(255,255,255,0.68);">Submission ID</div>
         <div class="success-id-value" id="successId">ITI-PB-000000</div>
       </div>
       <div class="d-flex gap-2 justify-content-center flex-wrap">

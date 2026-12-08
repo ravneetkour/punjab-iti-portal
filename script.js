@@ -298,7 +298,6 @@ async function updateStudentRecord(id, updates) {
 document.addEventListener('DOMContentLoaded', async () => {
   populateFormDropdowns();
   populateFilterDropdowns();
-  initSignaturePad();
   initPhotoDropzone();
   attachLiveValidation();
 
@@ -337,7 +336,6 @@ function populateFormDropdowns() {
     const itiSel = document.getElementById('itiSelect');
     const customWrap = document.getElementById('customItiWrap');
     itiSel.innerHTML = '<option value="">— Select ITI Institute —</option>';
-    document.getElementById('itiCode').value = '';
     customWrap.classList.add('d-none');
 
     if (!dist) {
@@ -346,7 +344,7 @@ function populateFormDropdowns() {
     }
     const list = (window.ITI_MASTER_DATA || []).filter(i => i.district === dist);
     list.forEach(i => {
-      itiSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-code="${i.itiCode}" data-type="${i.itiType}">${escapeHtml(i.itiName)} (${i.itiType})</option>`);
+      itiSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-type="${i.itiType}">${escapeHtml(i.itiName)} (${i.itiType})</option>`);
     });
     itiSel.insertAdjacentHTML('beforeend', '<option value="__OTHER__">Other / Custom ITI Name</option>');
     itiSel.disabled = false;
@@ -357,10 +355,8 @@ function populateFormDropdowns() {
     const customWrap = document.getElementById('customItiWrap');
     if (e.target.value === '__OTHER__') {
       customWrap.classList.remove('d-none');
-      document.getElementById('itiCode').value = '';
     } else {
       customWrap.classList.add('d-none');
-      document.getElementById('itiCode').value = opt?.dataset?.code || '';
       if (opt?.dataset?.type) {
         document.getElementById('itiType').value = opt.dataset.type;
       }
@@ -387,62 +383,61 @@ function populateFilterDropdowns() {
   }
 }
 
-// ── SIGNATURE & PHOTO ───────────────────────────────────────────
-let sigCanvas, sigCtx, isDrawing = false;
+// ── PROFILE PHOTO (UPLOAD ANY SIZE + LIVE CAMERA CAPTURE) ──
+let capturedPhotoBase64 = '';
+let cameraStream = null;
 
-function initSignaturePad() {
-  sigCanvas = document.getElementById('canvas-sig');
-  if (!sigCanvas) return;
-  sigCtx = sigCanvas.getContext('2d', { willReadFrequently: true });
+function setProfilePhoto(dataUrl, label) {
+  capturedPhotoBase64 = dataUrl || '';
+  const prevEl = document.getElementById('photoPreview');
+  const nameEl = document.getElementById('uploadName');
+  const emptyEl = document.getElementById('noPhotoLabel');
+  const clearBtn = document.getElementById('clearPhotoBtn');
 
-  const getPos = (e) => {
-    const rect = sigCanvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return {
-      x: (clientX - rect.left) * (sigCanvas.width / rect.width),
-      y: (clientY - rect.top) * (sigCanvas.height / rect.height)
-    };
-  };
-
-  const start = (e) => {
-    if (e.touches) e.preventDefault();
-    isDrawing = true;
-    const pos = getPos(e);
-    sigCtx.beginPath();
-    sigCtx.moveTo(pos.x, pos.y);
-  };
-  const move = (e) => {
-    if (!isDrawing) return;
-    if (e.touches) e.preventDefault();
-    const pos = getPos(e);
-    sigCtx.lineWidth = 2.2;
-    sigCtx.lineCap = 'round';
-    sigCtx.strokeStyle = '#1a2d6b';
-    sigCtx.lineTo(pos.x, pos.y);
-    sigCtx.stroke();
-  };
-  const end = () => { isDrawing = false; };
-
-  sigCanvas.addEventListener('mousedown', start);
-  sigCanvas.addEventListener('mousemove', move);
-  window.addEventListener('mouseup', end);
-  sigCanvas.addEventListener('touchstart', start, { passive: false });
-  sigCanvas.addEventListener('touchmove', move, { passive: false });
-  sigCanvas.addEventListener('touchend', end);
-}
-
-function clearSignature() {
-  if (sigCtx && sigCanvas) sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height);
-}
-
-function isSignatureSigned() {
-  if (!sigCanvas || !sigCtx) return false;
-  const data = sigCtx.getImageData(0, 0, sigCanvas.width, sigCanvas.height).data;
-  for (let i = 3; i < data.length; i += 4) {
-    if (data[i] > 15) return true;
+  if (capturedPhotoBase64) {
+    if (prevEl) { prevEl.src = capturedPhotoBase64; prevEl.style.display = 'block'; }
+    if (nameEl) { nameEl.textContent = label || '✅ Profile photo ready'; nameEl.style.display = 'block'; }
+    if (emptyEl) emptyEl.classList.add('d-none');
+    if (clearBtn) clearBtn.classList.remove('d-none');
+  } else {
+    if (prevEl) { prevEl.removeAttribute('src'); prevEl.style.display = 'none'; }
+    if (nameEl) { nameEl.textContent = ''; nameEl.style.display = 'none'; }
+    if (emptyEl) emptyEl.classList.remove('d-none');
+    if (clearBtn) clearBtn.classList.add('d-none');
   }
-  return false;
+}
+
+function clearProfilePhoto() {
+  const input = document.getElementById('photoInput');
+  if (input) input.value = '';
+  setProfilePhoto('', '');
+}
+
+function compressImageSourceToDataUrl(sourceEl, maxDim = 400, quality = 0.82) {
+  const w = sourceEl.videoWidth || sourceEl.naturalWidth || sourceEl.width;
+  const h = sourceEl.videoHeight || sourceEl.naturalHeight || sourceEl.height;
+  if (!w || !h) return '';
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const canvas = document.getElementById('cameraCanvas') || document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+function compressUploadedFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read uploaded photo.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => resolve(compressImageSourceToDataUrl(img) || reader.result);
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function initPhotoDropzone() {
@@ -450,21 +445,24 @@ function initPhotoDropzone() {
   const zone = document.getElementById('photoZone');
   if (!input || !zone) return;
 
-  input.addEventListener('change', () => {
+  input.addEventListener('change', async () => {
     const file = input.files[0];
     if (!file) return;
-    if (!file.type.startsWith('image/') || file.size > 2 * 1024 * 1024) {
-      alert('Please select a valid image under 2MB.');
+    if (!file.type.startsWith('image/')) {
+      alert('Please select a valid image file (JPG, PNG, WebP, etc.).');
       input.value = '';
       return;
     }
-    const nameEl = document.getElementById('uploadName');
-    const prevEl = document.getElementById('photoPreview');
-    nameEl.textContent = '✅ ' + file.name;
-    nameEl.style.display = 'block';
-    const r = new FileReader();
-    r.onload = e => { prevEl.src = e.target.result; prevEl.style.display = 'block'; };
-    r.readAsDataURL(file);
+    try {
+      const compressed = await compressUploadedFile(file);
+      const sizeLabel = file.size >= 1024 * 1024
+        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      setProfilePhoto(compressed, `✅ ${file.name} (${sizeLabel})`);
+    } catch (err) {
+      alert(err.message || 'Unable to process image.');
+      input.value = '';
+    }
   });
 
   zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
@@ -477,6 +475,71 @@ function initPhotoDropzone() {
       input.dispatchEvent(new Event('change'));
     }
   });
+}
+
+async function startCamera() {
+  const statusEl = document.getElementById('cameraStatus');
+  const video = document.getElementById('cameraVideo');
+  const openBtn = document.getElementById('openCamBtn');
+  const snapBtn = document.getElementById('snapCamBtn');
+  const closeBtn = document.getElementById('closeCamBtn');
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (statusEl) statusEl.textContent = 'Camera is not supported in this browser or context. Please upload a photograph instead.';
+    alert('Camera access requires HTTPS or localhost in a supported browser. You can still upload a photograph directly.');
+    return;
+  }
+
+  try {
+    stopCamera();
+    if (statusEl) statusEl.textContent = 'Starting camera... please allow access.';
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    if (video) {
+      video.srcObject = cameraStream;
+      video.style.display = 'block';
+      await video.play();
+    }
+    openBtn?.classList.add('d-none');
+    snapBtn?.classList.remove('d-none');
+    closeBtn?.classList.remove('d-none');
+    if (statusEl) statusEl.textContent = 'Camera live! Click "Capture Photo" to take profile photo.';
+  } catch (err) {
+    stopCamera();
+    if (statusEl) statusEl.textContent = `Camera unavailable (${err.message || 'permission denied'}). Use photograph upload instead.`;
+  }
+}
+
+function captureCameraPhoto() {
+  const video = document.getElementById('cameraVideo');
+  const statusEl = document.getElementById('cameraStatus');
+  if (!video || !cameraStream || !video.videoWidth) {
+    if (statusEl) statusEl.textContent = 'Camera feed is still loading. Try again in a moment.';
+    return;
+  }
+  const dataUrl = compressImageSourceToDataUrl(video, 400, 0.84);
+  if (dataUrl) {
+    const input = document.getElementById('photoInput');
+    if (input) input.value = '';
+    setProfilePhoto(dataUrl, '📸 Captured live camera selfie');
+    if (statusEl) statusEl.textContent = 'Selfie snapped! Click "Capture Photo" to retake or "Close" to finish.';
+  }
+}
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+  }
+  const video = document.getElementById('cameraVideo');
+  if (video) {
+    video.srcObject = null;
+    video.style.display = 'none';
+  }
+  document.getElementById('openCamBtn')?.classList.remove('d-none');
+  document.getElementById('snapCamBtn')?.classList.add('d-none');
+  document.getElementById('closeCamBtn')?.classList.add('d-none');
+  const statusEl = document.getElementById('cameraStatus');
+  if (statusEl) statusEl.textContent = 'Click "Open Camera" to take a live profile photo.';
 }
 
 // ── FORM VALIDATION & SUBMISSION ────────────────────────────────
@@ -522,9 +585,7 @@ function attachLiveValidation() {
     btn.textContent = '⏳ Saving Student Record...';
 
     try {
-      const photoFile = document.getElementById('photoInput').files[0];
-      const photoBase64 = photoFile ? await fileToDataUrl(photoFile) : '';
-      const sigBase64 = isSignatureSigned() ? sigCanvas.toDataURL() : '';
+      const photoBase64 = capturedPhotoBase64 || '';
 
       const itiSel = document.getElementById('itiSelect');
       const itiName = itiSel.value === '__OTHER__'
@@ -537,7 +598,7 @@ function attachLiveValidation() {
       const payload = {
         district: document.getElementById('districtSelect').value,
         itiName,
-        itiCode: document.getElementById('itiCode').value.trim(),
+        itiCode: '',
         itiType: document.getElementById('itiType').value,
         tradeCode: tradeOpt?.dataset?.code || '',
         tradeName: tradeSel.value,
@@ -559,7 +620,7 @@ function attachLiveValidation() {
         pinCode: document.getElementById('pinCode').value.trim(),
         address: document.getElementById('address').value.trim(),
         photoBase64,
-        sigBase64
+        sigBase64: ''
       };
 
       const created = await createStudentRecord(payload);
@@ -576,9 +637,8 @@ function attachLiveValidation() {
       document.getElementById('itiSelect').innerHTML = '<option value="">— Select District First —</option>';
       document.getElementById('itiSelect').disabled = true;
       document.getElementById('customItiWrap').classList.add('d-none');
-      document.getElementById('uploadName').style.display = 'none';
-      document.getElementById('photoPreview').style.display = 'none';
-      clearSignature();
+      stopCamera();
+      clearProfilePhoto();
       updateStepProgress(1);
 
       // Refresh dashboards in background
@@ -589,15 +649,6 @@ function attachLiveValidation() {
       btn.disabled = false;
       btn.textContent = '🚀 Submit Student Details';
     }
-  });
-}
-
-function fileToDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.onerror = reject;
-    r.readAsDataURL(file);
   });
 }
 
@@ -669,7 +720,7 @@ function launchConfetti() {
   const c = document.getElementById('confettiContainer');
   if (!c) return;
   c.innerHTML = '';
-  const colors = ['#f47920', '#1a2d6b', '#2d8c3e', '#ffb84d', '#ffffff'];
+  const colors = ['#3b82f6', '#fef08a', '#ec4899', '#f9a8d4', '#ffffff'];
   for (let i = 0; i < 65; i++) {
     const p = document.createElement('div');
     p.className = 'confetti-piece';
@@ -723,14 +774,14 @@ function renderDashboard(data) {
       type: 'bar',
       data: {
         labels: tradeSorted.map(([k]) => k.length > 22 ? k.slice(0, 20) + '…' : k),
-        datasets: [{ label: 'Students', data: tradeSorted.map(([, v]) => v), backgroundColor: '#3b82f6', borderRadius: 6 }]
+        datasets: [{ label: 'Students', data: tradeSorted.map(([, v]) => v), backgroundColor: '#60a5fa', borderRadius: 6 }]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
-          x: { ticks: { color: 'rgba(255,255,255,0.7)', font: { size: 10.5 } }, grid: { display: false } }
+          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.75)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          x: { ticks: { color: 'rgba(255,255,255,0.78)', font: { size: 10.5 } }, grid: { display: false } }
         }
       }
     });
@@ -743,7 +794,7 @@ function renderDashboard(data) {
         datasets: [{
           label: 'Students',
           data: distSorted.map(d => d[1]),
-          backgroundColor: ['#f97316', '#3b82f6', '#22c55e', '#f43f5e', '#a855f7', '#0ea5e9', '#f59e0b', '#14b8a6', '#ef4444', '#8b5cf6'],
+          backgroundColor: ['#ec4899', '#60a5fa', '#fde047', '#f472b6', '#38bdf8', '#fef08a', '#db2777', '#3b82f6', '#f9a8d4', '#93c5fd'],
           borderRadius: 5
         }]
       },
@@ -751,8 +802,8 @@ function renderDashboard(data) {
         indexAxis: 'y', responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          x: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
-          y: { ticks: { color: 'rgba(255,255,255,0.75)', font: { size: 11 } }, grid: { display: false } }
+          x: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.75)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          y: { ticks: { color: 'rgba(255,255,255,0.82)', font: { size: 11 } }, grid: { display: false } }
         }
       }
     });
@@ -761,11 +812,11 @@ function renderDashboard(data) {
       type: 'doughnut',
       data: {
         labels: Object.keys(catCounts),
-        datasets: [{ data: Object.values(catCounts), backgroundColor: ['#3b82f6', '#f97316', '#22c55e', '#a855f7', '#eab308', '#ef4444'], borderWidth: 2, borderColor: 'rgba(255,255,255,0.15)' }]
+        datasets: [{ data: Object.values(catCounts), backgroundColor: ['#60a5fa', '#ec4899', '#fde047', '#f9a8d4', '#38bdf8', '#fef08a'], borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)' }]
       },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: '62%',
-        plugins: { legend: { position: 'bottom', labels: { color: 'rgba(255,255,255,0.8)', font: { size: 11.5 } } } }
+        plugins: { legend: { position: 'bottom', labels: { color: 'rgba(255,255,255,0.85)', font: { size: 11.5 } } } }
       }
     });
 
@@ -778,7 +829,7 @@ function renderDashboard(data) {
         datasets: [{
           label: 'Count',
           data: [male, female, rural, urban],
-          backgroundColor: ['#3b82f6', '#f47920', '#22c55e', '#a855f7'],
+          backgroundColor: ['#60a5fa', '#ec4899', '#fde047', '#f9a8d4'],
           borderRadius: 8
         }]
       },
@@ -786,8 +837,8 @@ function renderDashboard(data) {
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
         scales: {
-          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
-          x: { ticks: { color: 'rgba(255,255,255,0.8)' }, grid: { display: false } }
+          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.75)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          x: { ticks: { color: 'rgba(255,255,255,0.85)' }, grid: { display: false } }
         }
       }
     });
@@ -800,13 +851,13 @@ function renderDashboard(data) {
     const pct = Math.round((cnt / maxCnt) * 100);
     const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
     return `
-      <tr onclick="jumpToClassifyDistrict('${escapeHtml(dist)}')" style="cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.06);" onmouseover="this.style.background='rgba(244,121,32,0.12)'" onmouseout="this.style.background='transparent'">
-        <td style="padding:10px 14px; text-align:center; color:#fbbf24; font-weight:700;">${medal}</td>
+      <tr onclick="jumpToClassifyDistrict('${escapeHtml(dist)}')" style="cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.06);" onmouseover="this.style.background='rgba(236,72,153,0.14)'" onmouseout="this.style.background='transparent'">
+        <td style="padding:10px 14px; text-align:center; color:#fef08a; font-weight:700;">${medal}</td>
         <td style="padding:10px 14px; font-weight:700; color:#fff;">${escapeHtml(dist)}</td>
-        <td style="padding:10px 14px; text-align:right; font-weight:800; color:#f47920;">${cnt}</td>
+        <td style="padding:10px 14px; text-align:right; font-weight:800; color:#f9a8d4;">${cnt}</td>
         <td style="padding:10px 16px; min-width:150px;">
-          <div style="background:rgba(255,255,255,0.1); border-radius:20px; height:8px; overflow:hidden;">
-            <div style="height:100%; width:${pct}%; background:linear-gradient(90deg,#3b82f6,#f47920); border-radius:20px;"></div>
+          <div style="background:rgba(255,255,255,0.12); border-radius:20px; height:8px; overflow:hidden;">
+            <div style="height:100%; width:${pct}%; background:linear-gradient(90deg,#60a5fa,#fef08a,#ec4899); border-radius:20px;"></div>
           </div>
         </td>
       </tr>`;
@@ -1157,9 +1208,9 @@ function renderFilteredListView() {
 // ── EXPORTS (EXCEL & CSV) ───────────────────────────────────────
 function studentRowsForSheet(arr) {
   return [
-    ['ID', 'District', 'ITI Code', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
+    ['ID', 'District', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
     ...arr.map(s => [
-      s.id, s.district, s.itiCode, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
+      s.id, s.district, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
       s.name, s.fatherName, s.motherName, formatDobDisplay(s.dob), s.gender, s.category,
       s.aadhaar, s.prnNo, s.apaarNo, s.areaType, s.careerGoal, s.mobile, s.email, s.address, s.pinCode
     ])
@@ -1542,7 +1593,7 @@ function filterItiDirectory() {
   const rows = _itiRowsCache.filter(i => {
     if (dist && i.district !== dist) return false;
     if (type && i.itiType !== type) return false;
-    if (q && !`${i.itiName} ${i.district} ${i.itiCode}`.toLowerCase().includes(q)) return false;
+    if (q && !`${i.itiName} ${i.district}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -1556,21 +1607,20 @@ function filterItiDirectory() {
         <td>${idx + 1}</td>
         <td><strong>${escapeHtml(i.itiName)}</strong></td>
         <td>${escapeHtml(i.district)}</td>
-        <td><code>${escapeHtml(i.itiCode)}</code></td>
         <td><span class="type-badge ${typeCls}">${escapeHtml(i.itiType)}</span></td>
-        <td style="font-weight:800; color:#ffb84d;">${i.studentCount}</td>
+        <td style="font-weight:800; color:#fef08a;">${i.studentCount}</td>
         <td>${i.trades.length ? escapeHtml(i.trades.join(', ')) : '—'}</td>
         <td>${statusBadge}</td>
       </tr>`;
-  }).join('') || '<tr><td colspan="8" class="text-center py-4">No ITIs match filters.</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="text-center py-4">No ITIs match filters.</td></tr>';
 }
 
 function exportItiDirectoryExcel() {
   if (!window.XLSX || !_itiRowsCache.length) return;
   const wb = XLSX.utils.book_new();
   const rows = [
-    ['S.No', 'ITI Name', 'District', 'ITI Code', 'ITI Type', 'Registered Students', 'Active Trades'],
-    ..._itiRowsCache.map((i, idx) => [idx + 1, i.itiName, i.district, i.itiCode, i.itiType, i.studentCount, i.trades.join(', ')])
+    ['S.No', 'ITI Name', 'District', 'ITI Type', 'Registered Students', 'Active Trades'],
+    ..._itiRowsCache.map((i, idx) => [idx + 1, i.itiName, i.district, i.itiType, i.studentCount, i.trades.join(', ')])
   ];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Punjab ITIs');
   XLSX.writeFile(wb, `Punjab_ITI_Directory_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -1580,18 +1630,23 @@ function exportItiDirectoryExcel() {
 function viewStudentModal(id) {
   const s = allStudents.find(x => x.id === id);
   if (!s) return;
+  const avatarHtml = s.photoBase64
+    ? `<img src="${escapeHtml(s.photoBase64)}" alt="Student Photo" style="width:92px;height:110px;object-fit:cover;border-radius:10px;border:2px solid #ec4899;box-shadow:0 4px 12px rgba(29,78,216,0.18);">`
+    : `<div style="width:92px;height:110px;border-radius:10px;border:2px dashed #93c5fd;background:#fefce8;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;text-align:center;color:#1e3a8a;">No Profile<br>Photo</div>`;
   document.getElementById('studentDetailBody').innerHTML = `
+    <div class="d-flex align-items-center gap-3 mb-3 pb-3" style="border-bottom:2px dashed rgba(24,24,27,0.2);">
+      ${avatarHtml}
+      <div>
+        <div class="mb-1"><span class="id-badge">${escapeHtml(s.id)}</span></div>
+        <h5 class="mb-0 fw-bold">${escapeHtml(s.name)}</h5>
+        <div class="small text-muted fw-bold">${escapeHtml(s.tradeName)} · ${escapeHtml(s.session || '—')}</div>
+      </div>
+    </div>
     <div class="row g-3 small">
-      <div class="col-md-6"><strong>Submission ID:</strong> <span class="id-badge">${escapeHtml(s.id)}</span></div>
-      <div class="col-md-6"><strong>Session:</strong> ${escapeHtml(s.session || '—')}</div>
-      <div class="col-md-6"><strong>Student Name:</strong> ${escapeHtml(s.name)}</div>
       <div class="col-md-6"><strong>Father / Mother:</strong> ${escapeHtml(s.fatherName)} / ${escapeHtml(s.motherName || '—')}</div>
-      <div class="col-md-4"><strong>DOB:</strong> ${escapeHtml(formatDobDisplay(s.dob))}</div>
-      <div class="col-md-4"><strong>Gender:</strong> ${escapeHtml(s.gender)}</div>
-      <div class="col-md-4"><strong>Category:</strong> ${escapeHtml(s.category)}</div>
+      <div class="col-md-6"><strong>DOB / Gender / Cat:</strong> ${escapeHtml(formatDobDisplay(s.dob))} · ${escapeHtml(s.gender)} · ${escapeHtml(s.category)}</div>
       <div class="col-md-6"><strong>District:</strong> ${escapeHtml(s.district)}</div>
       <div class="col-md-6"><strong>ITI Institute:</strong> ${escapeHtml(s.itiName)} (${escapeHtml(s.itiType)})</div>
-      <div class="col-md-12"><strong>Trade:</strong> ${escapeHtml(s.tradeName)}</div>
       <div class="col-md-4"><strong>Aadhaar:</strong> ${adminToken ? escapeHtml(s.aadhaar || '—') : escapeHtml(maskAadhaar(s.aadhaar))}</div>
       <div class="col-md-4"><strong>PRN (SIDH):</strong> ${escapeHtml(s.prnNo || '—')}</div>
       <div class="col-md-4"><strong>APAAR ID:</strong> ${escapeHtml(s.apaarNo || '—')}</div>
@@ -1694,7 +1749,7 @@ async function downloadPDF(id, directRecord = null) {
   setText('pdfDobGender', `${formatDobDisplay(item.dob)} | ${item.gender || '—'}`);
   setText('pdfCatArea', `${item.category || '—'} | ${item.areaType || '—'}`);
   setText('pdfItiName', item.itiName);
-  setText('pdfItiTypeCode', `${item.itiType || '—'} (${item.itiCode || 'N/A'})`);
+  setText('pdfItiType', item.itiType || '—');
   setText('pdfTrade', item.tradeName);
   setText('pdfPrnNo', item.prnNo || '—');
   setText('pdfApaarNo', item.apaarNo || '—');
@@ -1707,8 +1762,6 @@ async function downloadPDF(id, directRecord = null) {
 
   const photoEl = document.getElementById('pdfPhoto');
   const photoPh = document.getElementById('pdfPhotoPlaceholder');
-  const sigEl = document.getElementById('pdfSig');
-  const sigPh = document.getElementById('pdfSigPlaceholder');
 
   if (item.photoBase64) {
     photoEl.src = item.photoBase64;
@@ -1717,15 +1770,6 @@ async function downloadPDF(id, directRecord = null) {
   } else {
     photoEl.style.display = 'none';
     photoPh.style.display = 'block';
-  }
-
-  if (item.sigBase64) {
-    sigEl.src = item.sigBase64;
-    sigEl.style.display = 'block';
-    sigPh.style.display = 'none';
-  } else {
-    sigEl.style.display = 'none';
-    sigPh.style.display = 'block';
   }
 
   const wrapper = document.getElementById('pdfWrapper');
