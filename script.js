@@ -5,6 +5,7 @@
  */
 
 const LOCAL_STORAGE_KEY = 'punjab_iti_students_v1';
+const ITI_COLLEGES_STORAGE_KEY = 'punjab_iti_custom_colleges_v1';
 const CLOUD_API_STORAGE_KEY = 'punjab_iti_cloud_url';
 const STATIC_ADMIN_KEY = 'punjab_iti_admin_creds';
 const DEFAULT_CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwXDfLEeaUXYZ8wHVhmCNE6aMfjTK8_SKVCNHV5EdVT8JyP9eCAZ74fyclChBFL4cLA/exec';
@@ -296,6 +297,7 @@ async function updateStudentRecord(id, updates) {
 
 // ── INITIALIZATION ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
+  await loadItiColleges();
   populateFormDropdowns();
   populateFilterDropdowns();
   initPhotoDropzone();
@@ -314,49 +316,123 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadDashboard(true);
 });
 
+function getActiveItiList() {
+  return window.ITI_MASTER_DATA || window.DEFAULT_PUNJAB_ITIS || [];
+}
+
+async function loadItiColleges() {
+  const base = getApiBase();
+  if (!base.includes('script.google.com') && isLocalServer()) {
+    try {
+      const res = await fetch(`${base}/api/itis`);
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          window.ITI_MASTER_DATA = list;
+          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(list));
+          return list;
+        }
+      }
+    } catch (e) { /* fall back to local cache / default */ }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(ITI_COLLEGES_STORAGE_KEY) || 'null');
+    if (Array.isArray(saved) && saved.length) {
+      window.ITI_MASTER_DATA = saved;
+      return saved;
+    }
+  } catch (e) { /* ignore parse error */ }
+  window.ITI_MASTER_DATA = (window.DEFAULT_PUNJAB_ITIS || []).map(x => ({ ...x }));
+  return window.ITI_MASTER_DATA;
+}
+
+function populateItiSelectForDistrict(dist) {
+  const itiSel = document.getElementById('itiSelect');
+  if (!itiSel) return;
+  const prevVal = itiSel.value;
+  itiSel.innerHTML = '<option value="">— Select ITI College —</option>';
+  const allItis = getActiveItiList();
+  const list = dist ? allItis.filter(i => i.district === dist) : allItis;
+  list.forEach(i => {
+    const label = dist ? `${i.itiName} (${i.itiType})` : `${i.itiName} — ${i.district}`;
+    itiSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-district="${escapeHtml(i.district)}" data-type="${escapeHtml(i.itiType)}">${escapeHtml(label)}</option>`);
+  });
+  itiSel.insertAdjacentHTML('beforeend', '<option value="__OTHER__">Other / Custom ITI Name</option>');
+  itiSel.disabled = false;
+  if (prevVal && Array.from(itiSel.options).some(o => o.value === prevVal)) {
+    itiSel.value = prevVal;
+  }
+}
+
+function refreshFormDistrictAndItiOptions() {
+  const dSel = document.getElementById('districtSelect');
+  if (!dSel) return;
+  const prevDist = dSel.value;
+  const activeList = getActiveItiList();
+  const activeDistSet = new Set(activeList.map(i => String(i.district || '').toUpperCase()));
+  const allDists = window.PUNJAB_DISTRICTS || [];
+  const listedDists = allDists.filter(d => activeDistSet.has(d));
+  activeDistSet.forEach(d => { if (d && !listedDists.includes(d)) listedDists.push(d); });
+  const otherDists = allDists.filter(d => !activeDistSet.has(d));
+
+  dSel.innerHTML = '<option value="">— Select District —</option>';
+  if (listedDists.length) {
+    const og1 = document.createElement('optgroup');
+    og1.label = 'Listed ITI Districts';
+    listedDists.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d; opt.textContent = d;
+      og1.appendChild(opt);
+    });
+    dSel.appendChild(og1);
+  }
+  if (otherDists.length) {
+    const og2 = document.createElement('optgroup');
+    og2.label = 'Other Punjab Districts';
+    otherDists.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d; opt.textContent = d;
+      og2.appendChild(opt);
+    });
+    dSel.appendChild(og2);
+  }
+  if (prevDist) dSel.value = prevDist;
+  populateItiSelectForDistrict(dSel.value);
+  const heroItis = document.getElementById('heroStatItis');
+  if (heroItis) heroItis.textContent = activeList.length;
+}
+
 // ── DROPDOWNS SETUP ─────────────────────────────────────────────
 function populateFormDropdowns() {
   populateDobDropdowns('dobDay', 'dobMonth', 'dobYear');
   populateDobDropdowns('editDobDay', 'editDobMonth', 'editDobYear');
+  refreshFormDistrictAndItiOptions();
+
   const dSel = document.getElementById('districtSelect');
   const tSel = document.getElementById('tradeSelect');
-  if (dSel) {
-    (window.PUNJAB_DISTRICTS || []).forEach(d => {
-      dSel.insertAdjacentHTML('beforeend', `<option value="${d}">${d}</option>`);
-    });
-  }
-  if (tSel) {
+  if (tSel && tSel.options.length <= 1) {
     (window.ITI_TRADES || []).forEach(t => {
       tSel.insertAdjacentHTML('beforeend', `<option value="${t.name}" data-code="${t.code}" data-sector="${t.sector}">${t.name} (${t.duration})</option>`);
     });
   }
 
   dSel?.addEventListener('change', e => {
-    const dist = e.target.value;
-    const itiSel = document.getElementById('itiSelect');
     const customWrap = document.getElementById('customItiWrap');
-    itiSel.innerHTML = '<option value="">— Select ITI Institute —</option>';
-    customWrap.classList.add('d-none');
-
-    if (!dist) {
-      itiSel.disabled = true;
-      return;
-    }
-    const list = (window.ITI_MASTER_DATA || []).filter(i => i.district === dist);
-    list.forEach(i => {
-      itiSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-type="${i.itiType}">${escapeHtml(i.itiName)} (${i.itiType})</option>`);
-    });
-    itiSel.insertAdjacentHTML('beforeend', '<option value="__OTHER__">Other / Custom ITI Name</option>');
-    itiSel.disabled = false;
+    customWrap?.classList.add('d-none');
+    populateItiSelectForDistrict(e.target.value);
   });
 
   document.getElementById('itiSelect')?.addEventListener('change', e => {
     const opt = e.target.selectedOptions[0];
     const customWrap = document.getElementById('customItiWrap');
     if (e.target.value === '__OTHER__') {
-      customWrap.classList.remove('d-none');
+      customWrap?.classList.remove('d-none');
     } else {
-      customWrap.classList.add('d-none');
+      customWrap?.classList.add('d-none');
+      if (opt?.dataset?.district && dSel && dSel.value !== opt.dataset.district) {
+        dSel.value = opt.dataset.district;
+        setFieldState('districtSelect', 'err-district', true);
+      }
       if (opt?.dataset?.type) {
         document.getElementById('itiType').value = opt.dataset.type;
       }
@@ -367,7 +443,7 @@ function populateFormDropdowns() {
 function populateFilterDropdowns() {
   const districts = window.PUNJAB_DISTRICTS || [];
   const trades = window.ITI_TRADES || [];
-  ['cfDistrict', 'adminDistrictFilter', 'itiDistrictFilter', 'editDistrict'].forEach(id => {
+  ['cfDistrict', 'adminDistrictFilter', 'itiDistrictFilter', 'editDistrict', 'addItiDistrict', 'pasteItiDistrict'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     districts.forEach(d => el.insertAdjacentHTML('beforeend', `<option value="${d}">${d}</option>`));
@@ -634,8 +710,7 @@ function attachLiveValidation() {
       // Reset form cleanly
       document.getElementById('studentForm').reset();
       document.querySelectorAll('.is-valid, .is-invalid').forEach(el => el.classList.remove('is-valid', 'is-invalid'));
-      document.getElementById('itiSelect').innerHTML = '<option value="">— Select District First —</option>';
-      document.getElementById('itiSelect').disabled = true;
+      populateItiSelectForDistrict('');
       document.getElementById('customItiWrap').classList.add('d-none');
       stopCamera();
       clearProfilePhoto();
@@ -757,7 +832,7 @@ function renderDashboard(data) {
   const rural = data.filter(s => (s.areaType || '').toLowerCase() === 'rural').length;
 
   document.getElementById('heroStatStudents').textContent = total;
-  document.getElementById('heroStatItis').textContent = (window.ITI_MASTER_DATA || []).length + '+';
+  document.getElementById('heroStatItis').textContent = getActiveItiList().length;
   document.getElementById('kpiTotalVal').textContent = total;
   document.getElementById('kpiDistrictsVal').textContent = Object.keys(distCounts).length;
   document.getElementById('kpiTradesVal').textContent = Object.keys(tradeCounts).length;
@@ -1408,6 +1483,211 @@ function loadAdminSettingsView() {
   if (userEl) userEl.value = currentAdminUser || DEFAULT_ADMIN_USER;
   const cloudEl = document.getElementById('cloudApiUrlInput');
   if (cloudEl) cloudEl.value = localStorage.getItem(CLOUD_API_STORAGE_KEY) || '';
+  renderSettingsItiTable();
+}
+
+function setItiSettingsMsg(text, isError = false) {
+  const el = document.getElementById('itiSettingsMsg');
+  if (!el) return;
+  el.className = `small fw-semibold mb-2 ${isError ? 'text-danger' : 'text-success'}`;
+  el.textContent = text;
+}
+
+function renderSettingsItiTable() {
+  const tbody = document.getElementById('settingsItiTableBody');
+  if (!tbody) return;
+  const list = getActiveItiList();
+  tbody.innerHTML = list.map((i, idx) => `
+    <tr>
+      <td>${idx + 1}</td>
+      <td><span class="badge bg-primary-subtle text-primary border border-primary-subtle">${escapeHtml(i.district)}</span></td>
+      <td><strong>${escapeHtml(i.itiName)}</strong></td>
+      <td>${escapeHtml(i.itiType || 'Govt. ITI')}</td>
+      <td style="text-align:center;">
+        <button type="button" class="btn-del" onclick="handleRemoveItiCollege(${idx}, ${i.id ? Number(i.id) : 'null'})">🗑</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="5" class="text-center py-3 text-muted">No ITI colleges listed. Add or upload above.</td></tr>';
+}
+
+async function persistItiCollegeChanges(newList, apiPayload) {
+  const base = getApiBase();
+  if (!base.includes('script.google.com') && isLocalServer() && apiPayload) {
+    const res = await fetch(`${base}/api/itis`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(apiPayload)
+    });
+    const json = await res.json();
+    if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Failed to save ITI colleges');
+    window.ITI_MASTER_DATA = json.itis;
+  } else {
+    window.ITI_MASTER_DATA = newList;
+  }
+  localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(window.ITI_MASTER_DATA));
+  refreshFormDistrictAndItiOptions();
+  renderSettingsItiTable();
+  if (typeof renderItiDirectory === 'function') renderItiDirectory();
+}
+
+function mergeItiLists(existing, incoming, replace = false) {
+  const baseList = replace ? [] : [...existing];
+  const seen = new Set(baseList.map(x => `${String(x.district).toUpperCase()}||${String(x.itiName).toLowerCase()}`));
+  let added = 0;
+  incoming.forEach(item => {
+    const district = String(item.district || '').trim().toUpperCase();
+    const itiName = String(item.itiName || '').trim();
+    const itiType = String(item.itiType || 'Govt. ITI').trim() || 'Govt. ITI';
+    if (!district || !itiName) return;
+    const key = `${district}||${itiName.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    baseList.push({ district, itiName, itiType });
+    added++;
+  });
+  return { merged: baseList, added };
+}
+
+async function handleAddSingleIti() {
+  const district = (document.getElementById('addItiDistrict')?.value || '').trim().toUpperCase();
+  const itiName = (document.getElementById('addItiName')?.value || '').trim();
+  const itiType = (document.getElementById('addItiType')?.value || 'Govt. ITI').trim();
+  if (!district) return setItiSettingsMsg('❌ Please select a district first.', true);
+  if (itiName.length < 3) return setItiSettingsMsg('❌ Please enter a valid ITI college name.', true);
+
+  try {
+    const { merged, added } = mergeItiLists(getActiveItiList(), [{ district, itiName, itiType }], false);
+    if (!added) return setItiSettingsMsg('⚠️ This ITI college is already in the list.', true);
+    await persistItiCollegeChanges(merged, { colleges: [{ district, itiName, itiType }] });
+    document.getElementById('addItiName').value = '';
+    setItiSettingsMsg(`✅ Added "${itiName}" (${district}). Students can now select it!`);
+  } catch (err) {
+    setItiSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+async function handleUploadItiFile() {
+  const file = document.getElementById('itiUploadFile')?.files[0];
+  const replace = !!document.getElementById('itiUploadReplace')?.checked;
+  if (!file) return setItiSettingsMsg('❌ Please choose an Excel (.xlsx), CSV, or JSON file first.', true);
+
+  try {
+    let rows = [];
+    const fname = file.name.toLowerCase();
+    if (fname.endsWith('.json')) {
+      const parsed = JSON.parse(await file.text());
+      rows = Array.isArray(parsed) ? parsed : [];
+    } else if (fname.endsWith('.txt') || fname.endsWith('.csv')) {
+      const text = await file.text();
+      if (window.XLSX && fname.endsWith('.csv')) {
+        const wb = XLSX.read(text, { type: 'string' });
+        rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      } else {
+        rows = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
+          const parts = line.split(/[,\t|]/).map(s => s.trim());
+          return parts.length >= 2
+            ? { district: parts[0], itiName: parts[1], itiType: parts[2] || 'Govt. ITI' }
+            : { district: document.getElementById('pasteItiDistrict')?.value || 'RUPNAGAR', itiName: parts[0], itiType: 'Govt. ITI' };
+        });
+      }
+    } else if (window.XLSX) {
+      const wb = XLSX.read(await file.arrayBuffer());
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    } else {
+      throw new Error('Spreadsheet library is still loading. Try CSV or paste.');
+    }
+
+    const normalized = rows.map(r => {
+      const district = r.district || r.District || r['District Name'] || r.DISTRICT || document.getElementById('pasteItiDistrict')?.value || '';
+      const itiName = r.itiName || r['ITI Name'] || r['College Name'] || r.College || r.Name || r.college || r.name || '';
+      const itiType = r.itiType || r['ITI Type'] || r.Type || r.type || 'Govt. ITI';
+      return { district, itiName, itiType };
+    }).filter(x => x.district && x.itiName);
+
+    if (!normalized.length) throw new Error('No valid colleges found. Include District and ITI Name columns.');
+    const { merged, added } = mergeItiLists(getActiveItiList(), normalized, replace);
+    await persistItiCollegeChanges(merged, { colleges: normalized, replace });
+    document.getElementById('itiUploadFile').value = '';
+    setItiSettingsMsg(`✅ Uploaded ${added} ITI college(s). Total active colleges: ${getActiveItiList().length}.`);
+  } catch (err) {
+    setItiSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+async function handlePasteItiNames() {
+  const defaultDist = (document.getElementById('pasteItiDistrict')?.value || '').trim().toUpperCase();
+  const raw = (document.getElementById('itiPasteText')?.value || '').trim();
+  if (!raw) return setItiSettingsMsg('❌ Please paste one or more ITI college names.', true);
+
+  const items = [];
+  raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(line => {
+    const parts = line.split(/[,\t|]/).map(s => s.trim()).filter(Boolean);
+    if (parts.length >= 2 && (window.PUNJAB_DISTRICTS || []).includes(parts[0].toUpperCase())) {
+      items.push({ district: parts[0].toUpperCase(), itiName: parts[1], itiType: parts[2] || 'Govt. ITI' });
+    } else if (defaultDist) {
+      items.push({ district: defaultDist, itiName: parts[0], itiType: parts[1] || 'Govt. ITI' });
+    }
+  });
+
+  if (!items.length) return setItiSettingsMsg('❌ Select Default District or use "District, ITI Name" format.', true);
+  try {
+    const { merged, added } = mergeItiLists(getActiveItiList(), items, false);
+    if (!added) return setItiSettingsMsg('⚠️ All pasted colleges are already in the list.', true);
+    await persistItiCollegeChanges(merged, { colleges: items });
+    document.getElementById('itiPasteText').value = '';
+    setItiSettingsMsg(`✅ Added ${added} pasted ITI college(s).`);
+  } catch (err) {
+    setItiSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+async function handleRemoveItiCollege(idx, dbId) {
+  const list = getActiveItiList();
+  const target = list[idx];
+  if (!target || !confirm(`Remove "${target.itiName}" from college dropdown?`)) return;
+  try {
+    const base = getApiBase();
+    if (!base.includes('script.google.com') && isLocalServer() && dbId) {
+      const res = await fetch(`${base}/api/itis/${dbId}`, { method: 'DELETE', headers: authHeaders() });
+      if (!res.ok) throw new Error('Failed to remove college');
+      await loadItiColleges();
+    } else {
+      const updated = list.filter((_, i) => i !== idx);
+      window.ITI_MASTER_DATA = updated;
+      localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(updated));
+    }
+    refreshFormDistrictAndItiOptions();
+    renderSettingsItiTable();
+    if (typeof renderItiDirectory === 'function') renderItiDirectory();
+    setItiSettingsMsg(`✅ Removed "${target.itiName}".`);
+  } catch (err) {
+    setItiSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+async function resetDefaultItiColleges() {
+  if (!confirm('Restore the default 8 Punjab ITI colleges list?')) return;
+  try {
+    const defaults = (window.DEFAULT_PUNJAB_ITIS || []).map(x => ({ ...x }));
+    await persistItiCollegeChanges(defaults, { reset: true });
+    setItiSettingsMsg(`✅ Restored default ${defaults.length} ITI colleges.`);
+  } catch (err) {
+    setItiSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+function downloadSampleItiCsv() {
+  const csv = [
+    'District,ITI Name,ITI Type',
+    'RUPNAGAR,Govt. ITI (W) Morinda,Govt. ITI (Women)',
+    'RUPNAGAR,Govt. ITI Rupnagar,Govt. ITI',
+    'S.A.S NAGAR,Govt. ITI (W) Kharar,Govt. ITI (Women)',
+    'SBS NAGAR,Govt. ITI (W) SBS Nagar,Govt. ITI (Women)'
+  ].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Sample_Punjab_ITI_Colleges.csv';
+  a.click();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

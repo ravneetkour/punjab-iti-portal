@@ -37,7 +37,7 @@
         </div>
         <div class="header-sub">
           <strong style="color:rgba(255,255,255,0.92);">Department of Technical Education &amp; Industrial Training, Punjab</strong><br>
-          Covering All 23 Districts &bull; Govt., Women &amp; Private ITIs &bull; NCVT / SCVT Trades
+          Covering All Districts &bull; Govt., Women &amp; Private ITIs &bull; Skill Trades
         </div>
       </div>
 
@@ -142,13 +142,13 @@
               </div>
               <div class="hero-stat-divider"></div>
               <div class="hero-stat-item">
-                <div class="hero-stat-num" id="heroStatItis">95+</div>
-                <div class="hero-stat-lbl">Punjab ITIs</div>
+                <div class="hero-stat-num" id="heroStatItis">8</div>
+                <div class="hero-stat-lbl">Listed Punjab ITIs</div>
               </div>
               <div class="hero-stat-divider"></div>
               <div class="hero-stat-item">
                 <div class="hero-stat-num">22</div>
-                <div class="hero-stat-lbl">NCVT / SCVT Trades</div>
+                <div class="hero-stat-lbl">Skill Trades</div>
               </div>
             </div>
           </div>
@@ -342,8 +342,8 @@
                   </div>
                   <div class="col-md-5">
                     <label class="form-label">ITI Institute Name <span class="req">*</span></label>
-                    <select class="form-select" id="itiSelect" required disabled>
-                      <option value="">— Select District First —</option>
+                    <select class="form-select" id="itiSelect" required>
+                      <option value="">— Select ITI College —</option>
                     </select>
                     <span class="field-error hidden" id="err-iti">Please select your ITI institute.</span>
                   </div>
@@ -893,6 +893,96 @@
           </div>
           <div class="p-4">
             <div class="row g-4">
+              <!-- Manage & Upload ITI Colleges List (Full Width Top Card) -->
+              <div class="col-12">
+                <div class="p-3 border rounded-3 bg-light">
+                  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                    <div>
+                      <h6 class="fw-bold text-primary mb-1">🏛️ Manage &amp; Upload ITI Colleges List (For Student Selection)</h6>
+                      <p class="small text-muted mb-0">Add single ITI colleges, upload Excel/CSV/JSON college lists, or paste college names below. Students immediately see these exact colleges in the registration dropdown.</p>
+                    </div>
+                    <div class="d-flex gap-2 flex-wrap">
+                      <button type="button" class="btn btn-outline-primary btn-sm" onclick="downloadSampleItiCsv()">📥 Sample ITI CSV</button>
+                      <button type="button" class="btn btn-outline-secondary btn-sm" onclick="resetDefaultItiColleges()">↻ Reset Default 8 ITIs</button>
+                    </div>
+                  </div>
+
+                  <div class="row g-3 mb-3">
+                    <!-- Add Single College -->
+                    <div class="col-lg-5">
+                      <div class="p-3 bg-white border rounded-3 h-100">
+                        <div class="fw-bold small text-primary mb-2">➕ Add Single ITI College</div>
+                        <div class="row g-2">
+                          <div class="col-sm-6">
+                            <label class="form-label">District *</label>
+                            <select class="form-select form-select-sm" id="addItiDistrict"></select>
+                          </div>
+                          <div class="col-sm-6">
+                            <label class="form-label">ITI Type *</label>
+                            <select class="form-select form-select-sm" id="addItiType">
+                              <option value="Govt. ITI">Govt. ITI</option>
+                              <option value="Govt. ITI (Women)">Govt. ITI (Women)</option>
+                              <option value="Private ITI">Private ITI</option>
+                            </select>
+                          </div>
+                          <div class="col-12">
+                            <label class="form-label">ITI College Name *</label>
+                            <input type="text" class="form-control form-control-sm" id="addItiName" placeholder="e.g. Govt. ITI (W) Morinda">
+                          </div>
+                          <div class="col-12">
+                            <button type="button" class="btn-excel w-100 justify-content-center" onclick="handleAddSingleIti()">➕ Add ITI College</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Bulk Upload Excel / CSV / JSON -->
+                    <div class="col-lg-3">
+                      <div class="p-3 bg-white border rounded-3 h-100 d-flex flex-column">
+                        <div class="fw-bold small text-primary mb-2">⬆ Upload File (Excel / CSV / JSON)</div>
+                        <p class="small text-muted mb-2" style="font-size:11.5px;">Columns: <code>District</code>, <code>ITI Name</code>, <code>ITI Type</code> (optional).</p>
+                        <input type="file" class="form-control form-control-sm mb-2" id="itiUploadFile" accept=".xlsx,.xls,.csv,.json,.txt">
+                        <div class="form-check mb-2">
+                          <input class="form-check-input" type="checkbox" id="itiUploadReplace">
+                          <label class="form-check-label small" for="itiUploadReplace">Replace existing list</label>
+                        </div>
+                        <button type="button" class="btn-orange w-100 mt-auto" onclick="handleUploadItiFile()">⬆ Upload ITI File</button>
+                      </div>
+                    </div>
+
+                    <!-- Quick Paste Names -->
+                    <div class="col-lg-4">
+                      <div class="p-3 bg-white border rounded-3 h-100 d-flex flex-column">
+                        <div class="fw-bold small text-primary mb-2">📋 Quick Paste ITI Names</div>
+                        <div class="d-flex gap-2 mb-2 align-items-center">
+                          <label class="small fw-semibold text-nowrap mb-0">Default Dist:</label>
+                          <select class="form-select form-select-sm" id="pasteItiDistrict"></select>
+                        </div>
+                        <textarea class="form-control form-control-sm mb-2" id="itiPasteText" rows="3" placeholder="One college per line, or District, ITI Name, Type&#10;e.g. RUPNAGAR, Govt. ITI Nangal, Govt. ITI"></textarea>
+                        <button type="button" class="btn-view w-100 mt-auto" onclick="handlePasteItiNames()">📋 Add Pasted Colleges</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="itiSettingsMsg" class="small fw-semibold mb-2"></div>
+
+                  <div class="table-responsive border rounded-3 bg-white" style="max-height:240px; overflow-y:auto;">
+                    <table class="table table-sm table-hover mb-0 align-middle" style="font-size:12.5px;">
+                      <thead class="table-light sticky-top">
+                        <tr>
+                          <th style="width:45px;">#</th>
+                          <th>District</th>
+                          <th>ITI College Name</th>
+                          <th>Type</th>
+                          <th style="width:90px; text-align:center;">Remove</th>
+                        </tr>
+                      </thead>
+                      <tbody id="settingsItiTableBody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
               <div class="col-md-6">
                 <div class="p-3 border rounded-3 bg-light h-100">
                   <h6 class="fw-bold text-primary mb-2">🔐 Update Admin Login &amp; Password</h6>

@@ -116,11 +116,48 @@ def init_db():
                 "INSERT INTO admins (id, username, passwordHash, updatedAt) VALUES (1, ?, ?, ?)",
                 (default_user, hash_password(default_pass), datetime.now(timezone.utc).isoformat()),
             )
+        # ITI Colleges master list table (seeded with the user-provided 8 colleges)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS iti_colleges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                district TEXT NOT NULL,
+                itiName TEXT NOT NULL,
+                itiType TEXT DEFAULT 'Govt. ITI',
+                UNIQUE(district, itiName)
+            )
+            """
+        )
+        if conn.execute("SELECT COUNT(*) FROM iti_colleges").fetchone()[0] == 0:
+            seed_default_itis(conn)
+
         conn.commit()
         cur = conn.execute("SELECT COUNT(*) FROM students")
         count = cur.fetchone()[0]
         if count == 0:
             seed_sample_students(conn)
+
+
+DEFAULT_ITI_COLLEGES = [
+    ("RUPNAGAR", "Govt. ITI (W) Morinda", "Govt. ITI (Women)"),
+    ("RUPNAGAR", "Govt. ITI Rupnagar", "Govt. ITI"),
+    ("RUPNAGAR", "Govt. ITI (W) Rupnagar", "Govt. ITI (Women)"),
+    ("RUPNAGAR", "Govt. ITI Anandpur Sahib", "Govt. ITI"),
+    ("S.A.S NAGAR", "Govt. ITI (W) Kharar", "Govt. ITI (Women)"),
+    ("S.A.S NAGAR", "Govt. ITI (W) S.B.S", "Govt. ITI (Women)"),
+    ("S.A.S NAGAR", "Govt. ITI (W) SAS Nagar (Mohali)", "Govt. ITI (Women)"),
+    ("SBS NAGAR", "Govt. ITI (W) SBS Nagar", "Govt. ITI (Women)"),
+]
+
+
+def seed_default_itis(conn):
+    """Seeds the user-provided ITI college list into SQLite."""
+    for dist, name, iti_type in DEFAULT_ITI_COLLEGES:
+        conn.execute(
+            "INSERT OR IGNORE INTO iti_colleges (district, itiName, itiType) VALUES (?, ?, ?)",
+            (dist, name, iti_type),
+        )
+    conn.commit()
 
 
 def generate_id(existing_ids=None):
@@ -215,6 +252,13 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 cnt = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
             return self._send_json({"status": "ok", "count": cnt})
 
+        if parsed.path == "/api/itis":
+            with get_conn() as conn:
+                rows = conn.execute(
+                    "SELECT id, district, itiName, itiType FROM iti_colleges ORDER BY district ASC, itiName ASC"
+                ).fetchall()
+            return self._send_json([dict(r) for r in rows])
+
         if parsed.path == "/api/students":
             is_admin = self._is_admin()
             with get_conn() as conn:
@@ -272,6 +316,40 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 )
                 conn.commit()
             return self._send_json({"status": "success", "username": new_user})
+
+        if parsed.path == "/api/itis":
+            if not self._is_admin():
+                return self._send_json({"status": "error", "message": "Admin login required"}, 401)
+            with get_conn() as conn:
+                if body.get("reset"):
+                    conn.execute("DELETE FROM iti_colleges")
+                    seed_default_itis(conn)
+                    rows = conn.execute("SELECT id, district, itiName, itiType FROM iti_colleges ORDER BY district ASC, itiName ASC").fetchall()
+                    return self._send_json({"status": "success", "itis": [dict(r) for r in rows]})
+
+                colleges = body.get("colleges", [])
+                if not isinstance(colleges, list) or not colleges:
+                    return self._send_json({"status": "error", "message": "Provide a non-empty list of colleges"}, 400)
+                if body.get("replace"):
+                    conn.execute("DELETE FROM iti_colleges")
+                added = 0
+                for item in colleges:
+                    if not isinstance(item, dict):
+                        continue
+                    dist = str(item.get("district", "")).strip().upper()
+                    name = str(item.get("itiName", "")).strip()
+                    iti_type = str(item.get("itiType", "Govt. ITI")).strip() or "Govt. ITI"
+                    if not dist or not name:
+                        continue
+                    cur = conn.execute(
+                        "INSERT OR IGNORE INTO iti_colleges (district, itiName, itiType) VALUES (?, ?, ?)",
+                        (dist, name, iti_type),
+                    )
+                    if cur.rowcount > 0:
+                        added += 1
+                conn.commit()
+                rows = conn.execute("SELECT id, district, itiName, itiType FROM iti_colleges ORDER BY district ASC, itiName ASC").fetchall()
+            return self._send_json({"status": "success", "added": added, "itis": [dict(r) for r in rows]})
 
         if parsed.path == "/api/students/clear":
             if not self._is_admin():
@@ -443,6 +521,14 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if not self._is_admin():
             return self._send_json({"status": "error", "message": "Admin login required"}, 401)
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/itis/"):
+            cid = parsed.path.split("/api/itis/", 1)[1].strip("/")
+            with get_conn() as conn:
+                cur = conn.execute("DELETE FROM iti_colleges WHERE id = ?", (cid,))
+                conn.commit()
+                if cur.rowcount == 0:
+                    return self._send_json({"status": "error", "message": "College not found"}, 404)
+            return self._send_json({"status": "success", "deleted": cid})
         if parsed.path.startswith("/api/students/"):
             sid = parsed.path.split("/api/students/", 1)[1].strip("/")
             with get_conn() as conn:
