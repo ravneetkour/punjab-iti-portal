@@ -1,0 +1,1708 @@
+/**
+ * Punjab ITI Student Information & Classification Portal
+ * Handles Registration, Live Analytics, 23-District Map,
+ * Multi-Dimensional Classification Explorer, Admin Panel & PDF/Excel Exports.
+ */
+
+const LOCAL_STORAGE_KEY = 'punjab_iti_students_v1';
+const CLOUD_API_STORAGE_KEY = 'punjab_iti_cloud_url';
+const STATIC_ADMIN_KEY = 'punjab_iti_admin_creds';
+const DEFAULT_CLOUD_API_URL = ''; // Optional: paste Google Apps Script / Render URL here for static GitHub Pages
+const DEFAULT_ADMIN_USER = 'admin';
+const DEFAULT_ADMIN_SHA256 = '6e8f6e82ffed0505a478332af46a4def51713c2f4b0699fb0d534d79bc8bcdaf';
+
+let allStudents = [];
+let filteredStudents = [];
+let currentGroupDim = 'district';
+let currentClassifyMode = 'group';
+let lastCreatedStudent = null;
+let _dashCharts = {};
+let _classifyChart = null;
+let _usingLocalFallback = false;
+let adminToken = sessionStorage.getItem('punjab_iti_admin_token') || '';
+let currentAdminUser = sessionStorage.getItem('punjab_iti_admin_user') || '';
+
+function getApiBase() {
+  const saved = (localStorage.getItem(CLOUD_API_STORAGE_KEY) || DEFAULT_CLOUD_API_URL || '').trim().replace(/\/+$/, '');
+  return saved;
+}
+
+function authHeaders(extra = {}) {
+  const h = { ...extra };
+  if (adminToken) h['X-Admin-Token'] = adminToken;
+  return h;
+}
+
+async function sha256Hex(str) {
+  const data = new TextEncoder().encode(str);
+  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ── UTILITY HELPERS ─────────────────────────────────────────────
+function switchTab(tabId) {
+  const el = document.getElementById(tabId);
+  if (el && window.bootstrap) {
+    new bootstrap.Tab(el).show();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function countBy(arr, key) {
+  return arr.reduce((acc, item) => {
+    const val = (item[key] && String(item[key]).trim()) ? String(item[key]).trim() : 'Not Specified';
+    acc[val] = (acc[val] || 0) + 1;
+    return acc;
+  }, {});
+}
+
+// ── DATA LAYER (Python SQLite API with localStorage fallback) ───
+function formatDobDisplay(dob) {
+  if (!dob) return '—';
+  const str = String(dob).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const [y, m, d] = str.split('-');
+    return `${d}-${m}-${y}`;
+  }
+  return str;
+}
+
+function populateDobDropdowns(dayId, monthId, yearId) {
+  const dSel = document.getElementById(dayId);
+  const mSel = document.getElementById(monthId);
+  const ySel = document.getElementById(yearId);
+  if (dSel && dSel.options.length <= 1) {
+    for (let d = 1; d <= 31; d++) {
+      const val = String(d).padStart(2, '0');
+      dSel.insertAdjacentHTML('beforeend', `<option value="${val}">${val}</option>`);
+    }
+  }
+  const months = ['01 - Jan', '02 - Feb', '03 - Mar', '04 - Apr', '05 - May', '06 - Jun', '07 - Jul', '08 - Aug', '09 - Sep', '10 - Oct', '11 - Nov', '12 - Dec'];
+  if (mSel && mSel.options.length <= 1) {
+    months.forEach((label, idx) => {
+      const val = String(idx + 1).padStart(2, '0');
+      mSel.insertAdjacentHTML('beforeend', `<option value="${val}">${label}</option>`);
+    });
+  }
+  if (ySel && ySel.options.length <= 1) {
+    for (let y = 2012; y >= 1980; y--) {
+      ySel.insertAdjacentHTML('beforeend', `<option value="${y}">${y}</option>`);
+    }
+  }
+}
+
+function getDobFromDropdowns(dayId, monthId, yearId) {
+  const d = document.getElementById(dayId)?.value;
+  const m = document.getElementById(monthId)?.value;
+  const y = document.getElementById(yearId)?.value;
+  if (!d || !m || !y) return '';
+  const dt = new Date(Number(y), Number(m) - 1, Number(d));
+  if (dt.getFullYear() !== Number(y) || dt.getMonth() !== Number(m) - 1 || dt.getDate() !== Number(d)) {
+    return '';
+  }
+  return `${d}-${m}-${y}`;
+}
+
+function setDobDropdowns(dayId, monthId, yearId, dobStr) {
+  const disp = formatDobDisplay(dobStr);
+  const parts = disp.split('-');
+  if (parts.length === 3) {
+    if (document.getElementById(dayId)) document.getElementById(dayId).value = parts[0];
+    if (document.getElementById(monthId)) document.getElementById(monthId).value = parts[1];
+    if (document.getElementById(yearId)) document.getElementById(yearId).value = parts[2];
+  }
+}
+
+function getDefaultSeedStudents() {
+  const slots = [
+    ['RUPNAGAR', 'GR03000172', 'Govt. ITI (W) Morinda', 'Govt. ITI (Women)', 'Female', 4],
+    ['RUPNAGAR', 'GR03000170', 'Govt. ITI Rupnagar', 'Govt. ITI', 'Male', 3],
+    ['S.A.S NAGAR', 'GR03000182', 'Govt. ITI (W) Kharar', 'Govt. ITI (Women)', 'Female', 2],
+    ['S.A.S NAGAR', 'GR03000183', 'Govt. ITI (W) S.B.S', 'Govt. ITI (Women)', 'Female', 1],
+    ['SBS NAGAR', 'GR03000200', 'Govt. ITI (W) SBS Nagar', 'Govt. ITI (Women)', 'Female', 3],
+    ['RUPNAGAR', 'GR03000171', 'Govt. ITI (W) Rupnagar', 'Govt. ITI (Women)', 'Female', 5],
+    ['S.A.S NAGAR', 'GR03000181', 'Govt. ITI (W) SAS Nagar (Mohali)', 'Govt. ITI (Women)', 'Female', 3],
+    ['RUPNAGAR', 'GR03000173', 'Govt. ITI Anandpur Sahib', 'Govt. ITI', 'Male', 4]
+  ];
+  const out = [];
+  let seq = 1;
+  slots.forEach(([dist, itiCode, itiName, itiType, gender, count]) => {
+    for (let i = 0; i < count; i++) {
+      out.push({
+        id: `ITI-PB-${100100 + seq}`,
+        timestamp: new Date().toISOString(),
+        state: 'PUNJAB',
+        district: dist,
+        itiCode,
+        itiName,
+        itiType,
+        tradeCode: 'COPA',
+        tradeName: 'Computer Operator & Programming Assistant (COPA)',
+        tradeSector: 'IT & Computing',
+        session: '2025-26',
+        name: `Student ${String(seq).padStart(2, '0')} (${itiName})`,
+        fatherName: 'Pending Father Name',
+        motherName: '',
+        dob: '01-01-2005',
+        gender,
+        category: 'General',
+        areaType: 'Rural',
+        careerGoal: 'Job Placement',
+        aadhaar: `99990000${String(seq).padStart(4, '0')}`,
+        prnNo: '',
+        apaarNo: '',
+        mobile: '9000000000',
+        email: '',
+        address: `${itiName}, Dist. ${dist}, Punjab`,
+        pinCode: '',
+        photoBase64: '',
+        sigBase64: ''
+      });
+      seq++;
+    }
+  });
+  return out;
+}
+
+async function fetchStudents(forceRefresh = false) {
+  if (!forceRefresh && allStudents.length > 0 && !_usingLocalFallback) {
+    return allStudents;
+  }
+  const base = getApiBase();
+  const url = base && base.includes('script.google.com') ? `${base}?action=list` : `${base}/api/students`;
+  try {
+    const res = await fetch(url, { cache: 'no-store', headers: base ? {} : authHeaders() });
+    if (!res.ok) throw new Error('API error');
+    const data = await res.json();
+    _usingLocalFallback = false;
+    allStudents = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : []);
+    return allStudents;
+  } catch (err) {
+    _usingLocalFallback = true;
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) {
+        allStudents = JSON.parse(raw);
+      } else {
+        allStudents = getDefaultSeedStudents();
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
+      }
+    } catch {
+      allStudents = getDefaultSeedStudents();
+    }
+    return allStudents;
+  }
+}
+
+async function createStudentRecord(payload) {
+  const base = getApiBase();
+  if (!_usingLocalFallback || base) {
+    try {
+      const isGas = base.includes('script.google.com');
+      const url = isGas ? base : `${base}/api/students`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: isGas ? { 'Content-Type': 'text/plain;charset=utf-8' } : { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isGas ? { action: 'create', ...payload } : payload)
+      });
+      const json = await res.json();
+      if (res.ok && json.status === 'success') {
+        const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...payload };
+        allStudents.unshift(student);
+        return student;
+      }
+      throw new Error(json.message || 'Failed to save student');
+    } catch (err) {
+      if (location.protocol !== 'file:' && !base) throw err;
+    }
+  }
+  // LocalStorage fallback
+  const id = `ITI-PB-${Math.floor(100000 + Math.random() * 900000)}`;
+  const created = { id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...payload };
+  allStudents.unshift(created);
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
+  return created;
+}
+
+async function deleteStudentRecord(id) {
+  const base = getApiBase();
+  if (!_usingLocalFallback) {
+    if (base.includes('script.google.com')) {
+      await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'delete', id }) });
+    } else {
+      const res = await fetch(`${base}/api/students/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
+      if (!res.ok) throw new Error('Delete failed');
+    }
+  }
+  allStudents = allStudents.filter(s => s.id !== id);
+  if (_usingLocalFallback) {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
+  }
+}
+
+async function updateStudentRecord(id, updates) {
+  const base = getApiBase();
+  if (!_usingLocalFallback) {
+    if (base.includes('script.google.com')) {
+      const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'update', id, ...updates }) });
+      const json = await res.json();
+      if (json.status !== 'success') throw new Error(json.message || 'Update failed');
+      const idx = allStudents.findIndex(s => s.id === id);
+      if (idx !== -1) allStudents[idx] = { ...allStudents[idx], ...updates };
+      return allStudents[idx];
+    }
+    const res = await fetch(`${base}/api/students/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(updates)
+    });
+    const json = await res.json();
+    if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Update failed');
+    const updated = json.student;
+    const idx = allStudents.findIndex(s => s.id === id);
+    if (idx !== -1) allStudents[idx] = updated;
+    return updated;
+  }
+  const idx = allStudents.findIndex(s => s.id === id);
+  if (idx === -1) throw new Error('Student not found');
+  allStudents[idx] = { ...allStudents[idx], ...updates };
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
+  return allStudents[idx];
+}
+
+// ── INITIALIZATION ──────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', async () => {
+  populateFormDropdowns();
+  populateFilterDropdowns();
+  initSignaturePad();
+  initPhotoDropzone();
+  attachLiveValidation();
+
+  // Tab switch listeners
+  document.getElementById('home-tab')?.addEventListener('shown.bs.tab', () => loadDashboard());
+  document.getElementById('classify-tab')?.addEventListener('shown.bs.tab', () => initClassificationView());
+  document.getElementById('admin-tab')?.addEventListener('shown.bs.tab', () => renderAdminTable());
+  document.getElementById('itis-tab')?.addEventListener('shown.bs.tab', () => renderItiDirectory());
+  document.getElementById('settings-tab')?.addEventListener('shown.bs.tab', () => loadAdminSettingsView());
+
+  if (adminToken) {
+    unlockAdminTabs(false);
+  }
+  await loadDashboard(true);
+});
+
+// ── DROPDOWNS SETUP ─────────────────────────────────────────────
+function populateFormDropdowns() {
+  populateDobDropdowns('dobDay', 'dobMonth', 'dobYear');
+  populateDobDropdowns('editDobDay', 'editDobMonth', 'editDobYear');
+  const dSel = document.getElementById('districtSelect');
+  const tSel = document.getElementById('tradeSelect');
+  if (dSel) {
+    (window.PUNJAB_DISTRICTS || []).forEach(d => {
+      dSel.insertAdjacentHTML('beforeend', `<option value="${d}">${d}</option>`);
+    });
+  }
+  if (tSel) {
+    (window.ITI_TRADES || []).forEach(t => {
+      tSel.insertAdjacentHTML('beforeend', `<option value="${t.name}" data-code="${t.code}" data-sector="${t.sector}">${t.name} (${t.duration})</option>`);
+    });
+  }
+
+  dSel?.addEventListener('change', e => {
+    const dist = e.target.value;
+    const itiSel = document.getElementById('itiSelect');
+    const customWrap = document.getElementById('customItiWrap');
+    itiSel.innerHTML = '<option value="">— Select ITI Institute —</option>';
+    document.getElementById('itiCode').value = '';
+    customWrap.classList.add('d-none');
+
+    if (!dist) {
+      itiSel.disabled = true;
+      return;
+    }
+    const list = (window.ITI_MASTER_DATA || []).filter(i => i.district === dist);
+    list.forEach(i => {
+      itiSel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-code="${i.itiCode}" data-type="${i.itiType}">${escapeHtml(i.itiName)} (${i.itiType})</option>`);
+    });
+    itiSel.insertAdjacentHTML('beforeend', '<option value="__OTHER__">Other / Custom ITI Name</option>');
+    itiSel.disabled = false;
+  });
+
+  document.getElementById('itiSelect')?.addEventListener('change', e => {
+    const opt = e.target.selectedOptions[0];
+    const customWrap = document.getElementById('customItiWrap');
+    if (e.target.value === '__OTHER__') {
+      customWrap.classList.remove('d-none');
+      document.getElementById('itiCode').value = '';
+    } else {
+      customWrap.classList.add('d-none');
+      document.getElementById('itiCode').value = opt?.dataset?.code || '';
+      if (opt?.dataset?.type) {
+        document.getElementById('itiType').value = opt.dataset.type;
+      }
+    }
+  });
+}
+
+function populateFilterDropdowns() {
+  const districts = window.PUNJAB_DISTRICTS || [];
+  const trades = window.ITI_TRADES || [];
+  ['cfDistrict', 'adminDistrictFilter', 'itiDistrictFilter', 'editDistrict'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    districts.forEach(d => el.insertAdjacentHTML('beforeend', `<option value="${d}">${d}</option>`));
+  });
+  ['cfTrade', 'adminTradeFilter'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    trades.forEach(t => el.insertAdjacentHTML('beforeend', `<option value="${t.name}">${t.code} — ${t.name}</option>`));
+  });
+  const editTrade = document.getElementById('editTrade');
+  if (editTrade) {
+    trades.forEach(t => editTrade.insertAdjacentHTML('beforeend', `<option value="${t.name}" data-code="${t.code}" data-sector="${t.sector}">${t.code} — ${t.name}</option>`));
+  }
+}
+
+// ── SIGNATURE & PHOTO ───────────────────────────────────────────
+let sigCanvas, sigCtx, isDrawing = false;
+
+function initSignaturePad() {
+  sigCanvas = document.getElementById('canvas-sig');
+  if (!sigCanvas) return;
+  sigCtx = sigCanvas.getContext('2d', { willReadFrequently: true });
+
+  const getPos = (e) => {
+    const rect = sigCanvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: (clientX - rect.left) * (sigCanvas.width / rect.width),
+      y: (clientY - rect.top) * (sigCanvas.height / rect.height)
+    };
+  };
+
+  const start = (e) => {
+    if (e.touches) e.preventDefault();
+    isDrawing = true;
+    const pos = getPos(e);
+    sigCtx.beginPath();
+    sigCtx.moveTo(pos.x, pos.y);
+  };
+  const move = (e) => {
+    if (!isDrawing) return;
+    if (e.touches) e.preventDefault();
+    const pos = getPos(e);
+    sigCtx.lineWidth = 2.2;
+    sigCtx.lineCap = 'round';
+    sigCtx.strokeStyle = '#1a2d6b';
+    sigCtx.lineTo(pos.x, pos.y);
+    sigCtx.stroke();
+  };
+  const end = () => { isDrawing = false; };
+
+  sigCanvas.addEventListener('mousedown', start);
+  sigCanvas.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', end);
+  sigCanvas.addEventListener('touchstart', start, { passive: false });
+  sigCanvas.addEventListener('touchmove', move, { passive: false });
+  sigCanvas.addEventListener('touchend', end);
+}
+
+function clearSignature() {
+  if (sigCtx && sigCanvas) sigCtx.clearRect(0, 0, sigCanvas.width, sigCanvas.height);
+}
+
+function isSignatureSigned() {
+  if (!sigCanvas || !sigCtx) return false;
+  const data = sigCtx.getImageData(0, 0, sigCanvas.width, sigCanvas.height).data;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] > 15) return true;
+  }
+  return false;
+}
+
+function initPhotoDropzone() {
+  const input = document.getElementById('photoInput');
+  const zone = document.getElementById('photoZone');
+  if (!input || !zone) return;
+
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/') || file.size > 2 * 1024 * 1024) {
+      alert('Please select a valid image under 2MB.');
+      input.value = '';
+      return;
+    }
+    const nameEl = document.getElementById('uploadName');
+    const prevEl = document.getElementById('photoPreview');
+    nameEl.textContent = '✅ ' + file.name;
+    nameEl.style.display = 'block';
+    const r = new FileReader();
+    r.onload = e => { prevEl.src = e.target.result; prevEl.style.display = 'block'; };
+    r.readAsDataURL(file);
+  });
+
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault();
+    zone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) {
+      input.files = e.dataTransfer.files;
+      input.dispatchEvent(new Event('change'));
+    }
+  });
+}
+
+// ── FORM VALIDATION & SUBMISSION ────────────────────────────────
+function setFieldState(inputId, errId, isValid) {
+  const el = document.getElementById(inputId);
+  const err = document.getElementById(errId);
+  if (!el) return isValid;
+  el.classList.remove('is-valid', 'is-invalid');
+  el.classList.add(isValid ? 'is-valid' : 'is-invalid');
+  if (err) err.classList.toggle('hidden', isValid);
+  return isValid;
+}
+
+function updateStepProgress(stepNum) {
+  for (let i = 1; i <= 5; i++) {
+    const el = document.getElementById('step' + i);
+    if (!el) continue;
+    el.classList.remove('active', 'done');
+    if (i < stepNum) el.classList.add('done');
+    if (i === stepNum) el.classList.add('active');
+  }
+}
+
+function attachLiveValidation() {
+  document.getElementById('tradeSelect')?.addEventListener('change', () => updateStepProgress(2));
+  document.getElementById('studentName')?.addEventListener('input', () => updateStepProgress(3));
+  document.getElementById('mobile')?.addEventListener('input', e => {
+    e.target.value = e.target.value.replace(/\D/g, '');
+    updateStepProgress(4);
+  });
+  document.getElementById('aadhaar')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  document.getElementById('apaarNo')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  document.getElementById('editAadhaar')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  document.getElementById('editApaarNo')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  document.getElementById('pinCode')?.addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+
+  document.getElementById('studentForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!validateStudentForm()) return;
+
+    const btn = document.getElementById('submitBtn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Saving Student Record...';
+
+    try {
+      const photoFile = document.getElementById('photoInput').files[0];
+      const photoBase64 = photoFile ? await fileToDataUrl(photoFile) : '';
+      const sigBase64 = isSignatureSigned() ? sigCanvas.toDataURL() : '';
+
+      const itiSel = document.getElementById('itiSelect');
+      const itiName = itiSel.value === '__OTHER__'
+        ? document.getElementById('customItiName').value.trim()
+        : itiSel.value;
+
+      const tradeSel = document.getElementById('tradeSelect');
+      const tradeOpt = tradeSel.selectedOptions[0];
+
+      const payload = {
+        district: document.getElementById('districtSelect').value,
+        itiName,
+        itiCode: document.getElementById('itiCode').value.trim(),
+        itiType: document.getElementById('itiType').value,
+        tradeCode: tradeOpt?.dataset?.code || '',
+        tradeName: tradeSel.value,
+        tradeSector: tradeOpt?.dataset?.sector || '',
+        session: document.getElementById('sessionSelect').value,
+        name: document.getElementById('studentName').value.trim(),
+        fatherName: document.getElementById('fatherName').value.trim(),
+        motherName: document.getElementById('motherName').value.trim(),
+        dob: getDobFromDropdowns('dobDay', 'dobMonth', 'dobYear'),
+        gender: document.getElementById('gender').value,
+        category: document.getElementById('category').value,
+        aadhaar: document.getElementById('aadhaar').value.trim(),
+        prnNo: document.getElementById('prnNo').value.trim(),
+        apaarNo: document.getElementById('apaarNo').value.trim(),
+        areaType: document.getElementById('areaType').value,
+        careerGoal: document.getElementById('careerGoal').value,
+        mobile: document.getElementById('mobile').value.trim(),
+        email: document.getElementById('email').value.trim(),
+        pinCode: document.getElementById('pinCode').value.trim(),
+        address: document.getElementById('address').value.trim(),
+        photoBase64,
+        sigBase64
+      };
+
+      const created = await createStudentRecord(payload);
+      lastCreatedStudent = created;
+
+      document.getElementById('successId').textContent = created.id;
+      document.getElementById('successPdfBtn').onclick = () => downloadPDF(created.id, created);
+      document.getElementById('successScreen').style.display = 'flex';
+      launchConfetti();
+
+      // Reset form cleanly
+      document.getElementById('studentForm').reset();
+      document.querySelectorAll('.is-valid, .is-invalid').forEach(el => el.classList.remove('is-valid', 'is-invalid'));
+      document.getElementById('itiSelect').innerHTML = '<option value="">— Select District First —</option>';
+      document.getElementById('itiSelect').disabled = true;
+      document.getElementById('customItiWrap').classList.add('d-none');
+      document.getElementById('uploadName').style.display = 'none';
+      document.getElementById('photoPreview').style.display = 'none';
+      clearSignature();
+      updateStepProgress(1);
+
+      // Refresh dashboards in background
+      loadDashboard(false);
+    } catch (err) {
+      alert('Unable to save student record: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🚀 Submit Student Details';
+    }
+  });
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+
+function validateStudentForm() {
+  let ok = true;
+  const dist = document.getElementById('districtSelect').value;
+  if (!setFieldState('districtSelect', 'err-district', !!dist)) ok = false;
+
+  const itiVal = document.getElementById('itiSelect').value;
+  if (!setFieldState('itiSelect', 'err-iti', !!itiVal)) ok = false;
+  if (itiVal === '__OTHER__') {
+    const customIti = document.getElementById('customItiName').value.trim();
+    if (!setFieldState('customItiName', 'err-customIti', customIti.length >= 3)) ok = false;
+  }
+
+  if (!setFieldState('tradeSelect', 'err-trade', !!document.getElementById('tradeSelect').value)) ok = false;
+  if (!setFieldState('sessionSelect', 'err-session', !!document.getElementById('sessionSelect').value)) ok = false;
+
+  const sName = document.getElementById('studentName').value.trim();
+  if (!setFieldState('studentName', 'err-name', sName.length >= 3 && /^[a-zA-Z\s.'-]+$/.test(sName))) ok = false;
+
+  const fName = document.getElementById('fatherName').value.trim();
+  if (!setFieldState('fatherName', 'err-father', fName.length >= 3 && /^[a-zA-Z\s.'-]+$/.test(fName))) ok = false;
+
+  const dobVal = getDobFromDropdowns('dobDay', 'dobMonth', 'dobYear');
+  const dobOk = !!dobVal;
+  ['dobDay', 'dobMonth', 'dobYear'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.remove('is-valid', 'is-invalid');
+      el.classList.add(dobOk ? 'is-valid' : 'is-invalid');
+    }
+  });
+  const errDob = document.getElementById('err-dob');
+  if (errDob) errDob.classList.toggle('hidden', dobOk);
+  if (!dobOk) ok = false;
+
+  if (!setFieldState('gender', 'err-gender', !!document.getElementById('gender').value)) ok = false;
+  if (!setFieldState('category', 'err-category', !!document.getElementById('category').value)) ok = false;
+
+  const aadhaar = document.getElementById('aadhaar').value.trim();
+  if (!setFieldState('aadhaar', 'err-aadhaar', /^[0-9]{12}$/.test(aadhaar))) ok = false;
+
+  const apaar = document.getElementById('apaarNo').value.trim();
+  if (!setFieldState('apaarNo', 'err-apaar', !apaar || /^[0-9]{12}$/.test(apaar))) ok = false;
+
+  if (!setFieldState('areaType', 'err-area', !!document.getElementById('areaType').value)) ok = false;
+  if (!setFieldState('careerGoal', 'err-career', !!document.getElementById('careerGoal').value)) ok = false;
+
+  const mob = document.getElementById('mobile').value.trim();
+  if (!setFieldState('mobile', 'err-mobile', /^[6-9][0-9]{9}$/.test(mob))) ok = false;
+
+  const email = document.getElementById('email').value.trim();
+  if (!setFieldState('email', 'err-email', !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ok = false;
+
+  const addr = document.getElementById('address').value.trim();
+  if (!setFieldState('address', 'err-address', addr.length >= 8)) ok = false;
+
+  const banner = document.getElementById('validationBanner');
+  banner.classList.toggle('show', !ok);
+  if (!ok) {
+    const firstErr = document.querySelector('.is-invalid');
+    if (firstErr) firstErr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  return ok;
+}
+
+function launchConfetti() {
+  const c = document.getElementById('confettiContainer');
+  if (!c) return;
+  c.innerHTML = '';
+  const colors = ['#f47920', '#1a2d6b', '#2d8c3e', '#ffb84d', '#ffffff'];
+  for (let i = 0; i < 65; i++) {
+    const p = document.createElement('div');
+    p.className = 'confetti-piece';
+    const size = Math.random() * 10 + 6;
+    p.style.cssText = `left:${Math.random() * 100}%;width:${size}px;height:${size}px;background:${colors[i % colors.length]};border-radius:${i % 2 ? '50%' : '2px'};animation-duration:${Math.random() * 2 + 2}s;animation-delay:${Math.random()}s;`;
+    c.appendChild(p);
+  }
+  setTimeout(() => { c.innerHTML = ''; }, 4500);
+}
+
+function resetAndRegisterAgain() {
+  document.getElementById('successScreen').style.display = 'none';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function closeSuccessAndClassify() {
+  document.getElementById('successScreen').style.display = 'none';
+  switchTab('classify-tab');
+}
+
+// ── HOME DASHBOARD & ANALYTICS ──────────────────────────────────
+async function loadDashboard(force = false) {
+  const data = await fetchStudents(force);
+  renderDashboard(data);
+}
+
+function renderDashboard(data) {
+  const total = data.length;
+  const distCounts = countBy(data, 'district');
+  const tradeCounts = countBy(data, 'tradeName');
+  const itiCounts = countBy(data, 'itiName');
+  const catCounts = countBy(data, 'category');
+  const female = data.filter(s => (s.gender || '').toLowerCase() === 'female').length;
+  const rural = data.filter(s => (s.areaType || '').toLowerCase() === 'rural').length;
+
+  document.getElementById('heroStatStudents').textContent = total;
+  document.getElementById('heroStatItis').textContent = (window.ITI_MASTER_DATA || []).length + '+';
+  document.getElementById('kpiTotalVal').textContent = total;
+  document.getElementById('kpiDistrictsVal').textContent = Object.keys(distCounts).length;
+  document.getElementById('kpiTradesVal').textContent = Object.keys(tradeCounts).length;
+  document.getElementById('kpiItisVal').textContent = Object.keys(itiCounts).length;
+  document.getElementById('kpiFemaleVal').textContent = female;
+  document.getElementById('kpiRuralVal').textContent = rural;
+
+  if (window.Chart) {
+    Object.values(_dashCharts).forEach(ch => ch.destroy());
+    _dashCharts = {};
+
+    const tradeSorted = Object.entries(tradeCounts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    _dashCharts.trade = new Chart(document.getElementById('chartTrade'), {
+      type: 'bar',
+      data: {
+        labels: tradeSorted.map(([k]) => k.length > 22 ? k.slice(0, 20) + '…' : k),
+        datasets: [{ label: 'Students', data: tradeSorted.map(([, v]) => v), backgroundColor: '#3b82f6', borderRadius: 6 }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          x: { ticks: { color: 'rgba(255,255,255,0.7)', font: { size: 10.5 } }, grid: { display: false } }
+        }
+      }
+    });
+
+    const distSorted = Object.entries(distCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    _dashCharts.district = new Chart(document.getElementById('chartDistrict'), {
+      type: 'bar',
+      data: {
+        labels: distSorted.map(d => d[0]),
+        datasets: [{
+          label: 'Students',
+          data: distSorted.map(d => d[1]),
+          backgroundColor: ['#f97316', '#3b82f6', '#22c55e', '#f43f5e', '#a855f7', '#0ea5e9', '#f59e0b', '#14b8a6', '#ef4444', '#8b5cf6'],
+          borderRadius: 5
+        }]
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          y: { ticks: { color: 'rgba(255,255,255,0.75)', font: { size: 11 } }, grid: { display: false } }
+        }
+      }
+    });
+
+    _dashCharts.category = new Chart(document.getElementById('chartCategory'), {
+      type: 'doughnut',
+      data: {
+        labels: Object.keys(catCounts),
+        datasets: [{ data: Object.values(catCounts), backgroundColor: ['#3b82f6', '#f97316', '#22c55e', '#a855f7', '#eab308', '#ef4444'], borderWidth: 2, borderColor: 'rgba(255,255,255,0.15)' }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: '62%',
+        plugins: { legend: { position: 'bottom', labels: { color: 'rgba(255,255,255,0.8)', font: { size: 11.5 } } } }
+      }
+    });
+
+    const male = data.filter(s => (s.gender || '').toLowerCase() === 'male').length;
+    const urban = data.filter(s => (s.areaType || '').toLowerCase() === 'urban').length;
+    _dashCharts.gender = new Chart(document.getElementById('chartGender'), {
+      type: 'bar',
+      data: {
+        labels: ['Male', 'Female', 'Rural', 'Urban'],
+        datasets: [{
+          label: 'Count',
+          data: [male, female, rural, urban],
+          backgroundColor: ['#3b82f6', '#f47920', '#22c55e', '#a855f7'],
+          borderRadius: 8
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1, color: 'rgba(255,255,255,0.7)' }, grid: { color: 'rgba(255,255,255,0.1)' } },
+          x: { ticks: { color: 'rgba(255,255,255,0.8)' }, grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  // District Leaderboard
+  const allDist = Object.entries(distCounts).sort((a, b) => b[1] - a[1]);
+  const maxCnt = allDist[0]?.[1] || 1;
+  document.getElementById('districtLeaderboard').innerHTML = allDist.map(([dist, cnt], idx) => {
+    const pct = Math.round((cnt / maxCnt) * 100);
+    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
+    return `
+      <tr onclick="jumpToClassifyDistrict('${escapeHtml(dist)}')" style="cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.06);" onmouseover="this.style.background='rgba(244,121,32,0.12)'" onmouseout="this.style.background='transparent'">
+        <td style="padding:10px 14px; text-align:center; color:#fbbf24; font-weight:700;">${medal}</td>
+        <td style="padding:10px 14px; font-weight:700; color:#fff;">${escapeHtml(dist)}</td>
+        <td style="padding:10px 14px; text-align:right; font-weight:800; color:#f47920;">${cnt}</td>
+        <td style="padding:10px 16px; min-width:150px;">
+          <div style="background:rgba(255,255,255,0.1); border-radius:20px; height:8px; overflow:hidden;">
+            <div style="height:100%; width:${pct}%; background:linear-gradient(90deg,#3b82f6,#f47920); border-radius:20px;"></div>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  // Map Trade Filter Pills
+  const tradeBar = document.getElementById('mapTradeBar');
+  if (tradeBar) {
+    tradeBar.querySelectorAll('[data-trade]:not([data-trade="ALL"])').forEach(el => el.remove());
+    const topTrades = Object.entries(countBy(data, 'tradeCode')).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    topTrades.forEach(([tCode, cnt]) => {
+      if (!tCode || tCode === 'Not Specified') return;
+      const btn = document.createElement('button');
+      btn.className = 'map-batch-btn';
+      btn.setAttribute('data-trade', tCode);
+      btn.textContent = `${tCode} (${cnt})`;
+      btn.onclick = () => filterMapByTrade(tCode);
+      tradeBar.appendChild(btn);
+    });
+  }
+
+  updatePunjabMap(distCounts);
+}
+
+function filterMapByTrade(tradeCode) {
+  document.querySelectorAll('#mapTradeBar .map-batch-btn').forEach(btn => {
+    btn.classList.toggle('map-batch-active', btn.getAttribute('data-trade') === tradeCode);
+  });
+  document.getElementById('mapFilterLabel').textContent = tradeCode === 'ALL' ? 'Showing: All Trades' : `Showing Trade: ${tradeCode}`;
+  const subset = tradeCode === 'ALL' ? allStudents : allStudents.filter(s => s.tradeCode === tradeCode);
+  updatePunjabMap(countBy(subset, 'district'));
+}
+
+function jumpToClassifyDistrict(dist) {
+  switchTab('classify-tab');
+  setTimeout(() => {
+    const cfDist = document.getElementById('cfDistrict');
+    if (cfDist) {
+      cfDist.value = dist;
+      applyClassification();
+    }
+  }, 120);
+}
+
+// ── PUNJAB 23-DISTRICT LEAFLET MAP ──────────────────────────────
+(function initPunjabMap() {
+  function resolveDistrictName(rawName) {
+    if (!rawName) return '';
+    const c = rawName.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (c.includes('sasnagar') || c.includes('mohali') || c.includes('sahibzada')) return 'S.A.S NAGAR';
+    if (c.includes('muktsar') || c.includes('mukatsar')) return 'SRI MUKATSAR SAHIB';
+    if (c.includes('sbsnagar') || c.includes('shahidbhagat') || c.includes('shaheedbhagat') || c.includes('nawanshahr')) return 'SBS NAGAR';
+    if (c.includes('rupnagar') || c.includes('ropar')) return 'RUPNAGAR';
+    if (c.includes('tarntaran') || c.includes('tarantaran')) return 'TARN TARAN';
+    if (c.includes('ferozepur') || c.includes('firozpur')) return 'FEROZEPUR';
+    if (c.includes('fatehgarh')) return 'FATEHGARH SAHIB';
+    return rawName.trim().toUpperCase();
+  }
+
+  let _pbMap = null, _geoLayer = null, _geoData = null;
+
+  function getColor(count, maxVal) {
+    if (!count) return '#ffffff';
+    const ratio = count / Math.max(maxVal, 1);
+    if (ratio > 0.75) return '#f47920';
+    if (ratio > 0.4) return '#38bdf8';
+    return '#7dd3fc';
+  }
+
+  window.updatePunjabMap = async function (districtCounts) {
+    if (!window.L) return;
+    if (!_pbMap) {
+      _pbMap = L.map('punjabDistrictMap', {
+        zoomControl: true, attributionControl: false, scrollWheelZoom: false
+      });
+      _pbMap.zoomControl.setPosition('topright');
+    }
+    if (!_geoData) {
+      try {
+        const res = await fetch('punjab_districts.geojson');
+        _geoData = await res.json();
+      } catch (e) {
+        console.warn('GeoJSON load failed:', e);
+        return;
+      }
+    }
+    if (_geoLayer) _pbMap.removeLayer(_geoLayer);
+
+    const maxVal = Math.max(...Object.values(districtCounts), 1);
+    _geoLayer = L.geoJSON(_geoData, {
+      style: f => {
+        const raw = f.properties.district || f.properties.dtname || '';
+        const cnt = districtCounts[resolveDistrictName(raw)] || 0;
+        return {
+          color: '#1a2d6b', weight: cnt > 0 ? 2 : 1,
+          fillColor: getColor(cnt, maxVal), fillOpacity: cnt > 0 ? 0.88 : 0.7
+        };
+      },
+      onEachFeature: (f, layer) => {
+        const raw = f.properties.district || f.properties.dtname || 'Unknown';
+        const canon = resolveDistrictName(raw);
+        const cnt = districtCounts[canon] || 0;
+        layer.bindTooltip(
+          `<div style="font-weight:800;font-size:12.5px;color:#ffb84d;">${escapeHtml(raw)}</div>` +
+          `<div style="font-weight:700;font-size:14px;color:#fff;">${cnt} Student${cnt === 1 ? '' : 's'}</div>` +
+          `<div style="font-size:10px;color:rgba(255,255,255,0.75);">Click to classify district</div>`,
+          { sticky: true, className: 'raftaar-map-tooltip', direction: 'top' }
+        );
+        layer.on('mouseover', () => layer.setStyle({ weight: 3, color: '#fff', fillOpacity: 1 }));
+        layer.on('mouseout', () => _geoLayer.resetStyle(layer));
+        layer.on('click', () => jumpToClassifyDistrict(canon));
+      }
+    }).addTo(_pbMap);
+
+    _pbMap.fitBounds(_geoLayer.getBounds(), { padding: [10, 10] });
+    setTimeout(() => _pbMap.invalidateSize(), 200);
+  };
+})();
+
+// ── CLASSIFICATION EXPLORER ENGINE ──────────────────────────────
+const DIM_LABELS = {
+  district: 'District',
+  tradeName: 'Trade / Course',
+  tradeCode: 'Trade Code',
+  category: 'Social Category',
+  gender: 'Gender',
+  itiType: 'ITI Type',
+  areaType: 'Area (Rural / Urban)',
+  careerGoal: 'Career Goal',
+  session: 'Session',
+  itiName: 'ITI Institute'
+};
+
+async function initClassificationView() {
+  await fetchStudents();
+  applyClassification();
+}
+
+function applyClassification() {
+  const q = (document.getElementById('cfSearch')?.value || '').trim().toLowerCase();
+  const dist = document.getElementById('cfDistrict')?.value || '';
+  const trade = document.getElementById('cfTrade')?.value || '';
+  const itiType = document.getElementById('cfItiType')?.value || '';
+  const cat = document.getElementById('cfCategory')?.value || '';
+  const gender = document.getElementById('cfGender')?.value || '';
+  const area = document.getElementById('cfArea')?.value || '';
+  const session = document.getElementById('cfSession')?.value || '';
+  const career = document.getElementById('cfCareer')?.value || '';
+
+  filteredStudents = allStudents.filter(s => {
+    if (dist && s.district !== dist) return false;
+    if (trade && s.tradeName !== trade) return false;
+    if (itiType && s.itiType !== itiType) return false;
+    if (cat && s.category !== cat) return false;
+    if (gender && s.gender !== gender) return false;
+    if (area && s.areaType !== area) return false;
+    if (session && s.session !== session) return false;
+    if (career && s.careerGoal !== career) return false;
+    if (q) {
+      const hay = `${s.id} ${s.name} ${s.fatherName} ${s.aadhaar} ${s.prnNo} ${s.apaarNo} ${s.mobile} ${s.district} ${s.itiName} ${s.tradeName} ${s.tradeCode}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  // Update KPI ribbon
+  const total = filteredStudents.length;
+  const distCnt = Object.keys(countBy(filteredStudents, 'district')).length;
+  const itiCnt = Object.keys(countBy(filteredStudents, 'itiName')).length;
+  const tradeCnt = Object.keys(countBy(filteredStudents, 'tradeName')).length;
+  const femaleCnt = filteredStudents.filter(s => s.gender === 'Female').length;
+  const ruralCnt = filteredStudents.filter(s => s.areaType === 'Rural').length;
+
+  document.getElementById('ckTotal').textContent = total;
+  document.getElementById('ckDistricts').textContent = total ? distCnt : 0;
+  document.getElementById('ckItis').textContent = total ? itiCnt : 0;
+  document.getElementById('ckTrades').textContent = total ? tradeCnt : 0;
+  document.getElementById('ckFemalePct').textContent = total ? Math.round((femaleCnt / total) * 100) + '%' : '0%';
+  document.getElementById('ckRuralPct').textContent = total ? Math.round((ruralCnt / total) * 100) + '%' : '0%';
+  document.getElementById('classifyShowingText').textContent = `Showing ${total} of ${allStudents.length} student records`;
+
+  if (currentClassifyMode === 'group') renderGroupSummaryView();
+  else if (currentClassifyMode === 'matrix') renderMatrixView();
+  else renderFilteredListView();
+}
+
+function resetClassificationFilters() {
+  ['cfSearch', 'cfDistrict', 'cfTrade', 'cfItiType', 'cfCategory', 'cfGender', 'cfArea', 'cfSession', 'cfCareer'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  applyClassification();
+}
+
+function setClassifyMode(mode) {
+  currentClassifyMode = mode;
+  document.getElementById('modeGroupBtn').classList.toggle('active', mode === 'group');
+  document.getElementById('modeMatrixBtn').classList.toggle('active', mode === 'matrix');
+  document.getElementById('modeListBtn').classList.toggle('active', mode === 'list');
+
+  document.getElementById('classifyGroupView').classList.toggle('d-none', mode !== 'group');
+  document.getElementById('classifyMatrixView').classList.toggle('d-none', mode !== 'matrix');
+  document.getElementById('classifyListView').classList.toggle('d-none', mode !== 'list');
+
+  applyClassification();
+}
+
+function setGroupDim(dim) {
+  currentGroupDim = dim;
+  document.querySelectorAll('.dim-pill').forEach(p => p.classList.toggle('active', p.dataset.dim === dim));
+  renderGroupSummaryView();
+}
+
+function renderGroupSummaryView() {
+  const counts = countBy(filteredStudents, currentGroupDim);
+  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const total = filteredStudents.length || 1;
+
+  document.getElementById('groupDimColHeader').textContent = DIM_LABELS[currentGroupDim] || currentGroupDim;
+  document.getElementById('groupChartTitle').textContent = `Distribution by ${DIM_LABELS[currentGroupDim] || currentGroupDim}`;
+
+  const tbody = document.getElementById('groupSummaryBody');
+  const tfoot = document.getElementById('groupSummaryFoot');
+
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">No matching student records.</td></tr>';
+    tfoot.innerHTML = '';
+  } else {
+    tbody.innerHTML = rows.map(([label, cnt], idx) => {
+      const pct = ((cnt / total) * 100).toFixed(1);
+      return `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(label)}</strong></td>
+          <td style="text-align:right; font-weight:800; color:var(--navy);">${cnt}</td>
+          <td style="text-align:right; font-weight:600; color:var(--orange-dk);">${pct}%</td>
+          <td>
+            <div style="background:#e9eef8; border-radius:10px; height:8px; overflow:hidden;">
+              <div style="height:100%; width:${pct}%; background:linear-gradient(90deg,#1a2d6b,#f47920);"></div>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+    tfoot.innerHTML = `<tr><td></td><td>TOTAL</td><td style="text-align:right;">${filteredStudents.length}</td><td style="text-align:right;">100%</td><td></td></tr>`;
+  }
+
+  if (window.Chart) {
+    if (_classifyChart) _classifyChart.destroy();
+    const topRows = rows.slice(0, 10);
+    _classifyChart = new Chart(document.getElementById('classifyGroupChart'), {
+      type: topRows.length <= 6 ? 'doughnut' : 'bar',
+      data: {
+        labels: topRows.map(r => r[0].length > 24 ? r[0].slice(0, 22) + '…' : r[0]),
+        datasets: [{
+          label: 'Students',
+          data: topRows.map(r => r[1]),
+          backgroundColor: ['#1a2d6b', '#f47920', '#2d8c3e', '#3b82f6', '#a855f7', '#eab308', '#0ea5e9', '#ef4444', '#14b8a6', '#f97316']
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: topRows.length <= 6, position: 'bottom' } }
+      }
+    });
+  }
+}
+
+function buildMatrixData() {
+  const rowKey = document.getElementById('matrixRowDim')?.value || 'district';
+  const colKey = document.getElementById('matrixColDim')?.value || 'category';
+
+  const rowVals = [...new Set(filteredStudents.map(s => s[rowKey] || 'Other'))].sort();
+  const colVals = [...new Set(filteredStudents.map(s => s[colKey] || 'Other'))].sort();
+
+  const matrix = {};
+  rowVals.forEach(r => {
+    matrix[r] = {};
+    colVals.forEach(c => { matrix[r][c] = 0; });
+  });
+  filteredStudents.forEach(s => {
+    const r = s[rowKey] || 'Other';
+    const c = s[colKey] || 'Other';
+    matrix[r][c] = (matrix[r][c] || 0) + 1;
+  });
+
+  return { rowKey, colKey, rowVals, colVals, matrix };
+}
+
+function renderMatrixView() {
+  const { rowKey, rowVals, colVals, matrix } = buildMatrixData();
+  const thead = document.getElementById('matrixHead');
+  const tbody = document.getElementById('matrixBody');
+  const tfoot = document.getElementById('matrixFoot');
+
+  if (!filteredStudents.length) {
+    thead.innerHTML = '';
+    tbody.innerHTML = '<tr><td class="text-center py-4 text-muted">No matching data for cross-tabulation.</td></tr>';
+    tfoot.innerHTML = '';
+    return;
+  }
+
+  thead.innerHTML = `<tr><th>${escapeHtml(DIM_LABELS[rowKey] || rowKey)}</th>${colVals.map(c => `<th style="text-align:center;">${escapeHtml(c)}</th>`).join('')}<th style="text-align:right;">Row Total</th></tr>`;
+
+  const colTotals = {};
+  colVals.forEach(c => { colTotals[c] = 0; });
+
+  tbody.innerHTML = rowVals.map(r => {
+    let rowSum = 0;
+    const cells = colVals.map(c => {
+      const val = matrix[r][c] || 0;
+      rowSum += val;
+      colTotals[c] += val;
+      return `<td style="text-align:center; ${val ? 'font-weight:700;color:var(--navy);' : 'color:#adb5bd;'}">${val}</td>`;
+    }).join('');
+    return `<tr><td><strong>${escapeHtml(r)}</strong></td>${cells}<td style="text-align:right; font-weight:800; color:var(--orange-dk);">${rowSum}</td></tr>`;
+  }).join('');
+
+  tfoot.innerHTML = `<tr><td>TOTAL</td>${colVals.map(c => `<td style="text-align:center;">${colTotals[c]}</td>`).join('')}<td style="text-align:right;">${filteredStudents.length}</td></tr>`;
+}
+
+function renderFilteredListView() {
+  const tbody = document.getElementById('classifyListBody');
+  if (!filteredStudents.length) {
+    tbody.innerHTML = '<tr><td colspan="10" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = filteredStudents.map((s, idx) => `
+    <tr>
+      <td>${idx + 1}</td>
+      <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
+      <td><strong>${escapeHtml(s.name)}</strong><br><small class="text-muted">S/o ${escapeHtml(s.fatherName)}</small></td>
+      <td>${escapeHtml(s.district)}</td>
+      <td style="max-width:190px;">${escapeHtml(s.itiName)}<br><small class="text-muted">${escapeHtml(s.itiType)}</small></td>
+      <td>${escapeHtml(s.tradeCode || s.tradeName)}</td>
+      <td>${escapeHtml(s.category)} / ${escapeHtml(s.gender)}</td>
+      <td>${escapeHtml(s.prnNo || '—')} / ${escapeHtml(s.apaarNo || '—')}</td>
+      <td>${escapeHtml(s.mobile)}</td>
+      <td style="text-align:center; white-space:nowrap;">
+        <button class="btn-view" onclick="viewStudentModal('${escapeHtml(s.id)}')">👁 View</button>
+        ${adminToken ? `<button class="btn-pdf" onclick="openEditModal('${escapeHtml(s.id)}')">✏️ Edit</button>` : ''}
+      </td>
+    </tr>`).join('');
+}
+
+// ── EXPORTS (EXCEL & CSV) ───────────────────────────────────────
+function studentRowsForSheet(arr) {
+  return [
+    ['ID', 'District', 'ITI Code', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
+    ...arr.map(s => [
+      s.id, s.district, s.itiCode, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
+      s.name, s.fatherName, s.motherName, formatDobDisplay(s.dob), s.gender, s.category,
+      s.aadhaar, s.prnNo, s.apaarNo, s.areaType, s.careerGoal, s.mobile, s.email, s.address, s.pinCode
+    ])
+  ];
+}
+
+function exportClassifiedExcel() {
+  if (!window.XLSX) return alert('Excel library still loading.');
+  if (!filteredStudents.length) return alert('No matching records to export.');
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Active Group Summary
+  const counts = countBy(filteredStudents, currentGroupDim);
+  const sumRows = [
+    [`Classified Summary by ${DIM_LABELS[currentGroupDim] || currentGroupDim}`],
+    ['Group', 'Student Count', 'Share %'],
+    ...Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, ((v / filteredStudents.length) * 100).toFixed(1) + '%'])
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sumRows), 'Group Summary');
+
+  // Sheet 2: 2D Matrix
+  const { rowKey, rowVals, colVals, matrix } = buildMatrixData();
+  const matRows = [
+    [DIM_LABELS[rowKey] || rowKey, ...colVals, 'Total'],
+    ...rowVals.map(r => {
+      const vals = colVals.map(c => matrix[r][c] || 0);
+      return [r, ...vals, vals.reduce((a, b) => a + b, 0)];
+    })
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matRows), 'CrossTab Matrix');
+
+  // Sheet 3: Filtered Student List
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(studentRowsForSheet(filteredStudents)), 'Filtered Students');
+
+  XLSX.writeFile(wb, `Punjab_ITI_Classified_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+function exportMatrixExcel() {
+  if (!window.XLSX || !filteredStudents.length) return alert('No data to export.');
+  const wb = XLSX.utils.book_new();
+  const { rowKey, colKey, rowVals, colVals, matrix } = buildMatrixData();
+  const matRows = [
+    [`${DIM_LABELS[rowKey] || rowKey} x ${DIM_LABELS[colKey] || colKey}`],
+    [DIM_LABELS[rowKey] || rowKey, ...colVals, 'Total'],
+    ...rowVals.map(r => {
+      const vals = colVals.map(c => matrix[r][c] || 0);
+      return [r, ...vals, vals.reduce((a, b) => a + b, 0)];
+    })
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matRows), 'CrossTab Matrix');
+  XLSX.writeFile(wb, `Punjab_ITI_Matrix_${rowKey}_x_${colKey}.xlsx`);
+}
+
+function exportFilteredCsv() {
+  if (!filteredStudents.length) return alert('No matching records.');
+  const rows = studentRowsForSheet(filteredStudents);
+  const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `Punjab_ITI_Students_${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+}
+
+function exportAllWorkbookExcel() {
+  if (!window.XLSX || !allStudents.length) return alert('No records to export.');
+  const wb = XLSX.utils.book_new();
+
+  const makeDimSheet = (dim, title) => {
+    const c = countBy(allStudents, dim);
+    return XLSX.utils.aoa_to_sheet([
+      [title, 'Students', 'Share %'],
+      ...Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, ((v / allStudents.length) * 100).toFixed(1) + '%'])
+    ]);
+  };
+
+  XLSX.utils.book_append_sheet(wb, makeDimSheet('district', 'District'), 'By District');
+  XLSX.utils.book_append_sheet(wb, makeDimSheet('tradeName', 'Trade'), 'By Trade');
+  XLSX.utils.book_append_sheet(wb, makeDimSheet('category', 'Category'), 'By Category');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(studentRowsForSheet(allStudents)), 'All Students');
+
+  XLSX.writeFile(wb, `Punjab_ITI_Complete_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+// ── ADMIN PANEL & ITI DIRECTORY ─────────────────────────────────
+function unlockAdminTabs(switchToAdmin = true) {
+  document.getElementById('adminTabContainer')?.classList.remove('d-none');
+  document.getElementById('itisTabContainer')?.classList.remove('d-none');
+  document.getElementById('settingsTabContainer')?.classList.remove('d-none');
+  if (switchToAdmin) {
+    switchTab('admin-tab');
+  }
+}
+
+document.getElementById('loginForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = document.getElementById('adminId').value.trim();
+  const pass = document.getElementById('adminPass').value;
+  let loggedIn = false;
+
+  if (!_usingLocalFallback && !getApiBase().includes('script.google.com')) {
+    try {
+      const res = await fetch(`${getApiBase()}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: id, password: pass })
+      });
+      const json = await res.json();
+      if (res.ok && json.status === 'success') {
+        adminToken = json.token;
+        currentAdminUser = json.username;
+        loggedIn = true;
+      } else {
+        alert(json.message || 'Invalid Admin ID or Password.');
+        return;
+      }
+    } catch {
+      // Fallback to static auth below if API unreachable
+    }
+  }
+
+  if (!loggedIn) {
+    let creds = { username: DEFAULT_ADMIN_USER, passHash: DEFAULT_ADMIN_SHA256 };
+    try {
+      const saved = localStorage.getItem(STATIC_ADMIN_KEY);
+      if (saved) creds = JSON.parse(saved);
+    } catch {}
+    const enteredHash = await sha256Hex(pass);
+    if (id === creds.username && enteredHash === creds.passHash) {
+      adminToken = 'static-admin-' + Date.now();
+      currentAdminUser = id;
+      loggedIn = true;
+    } else {
+      alert('Invalid Admin ID or Password.');
+      return;
+    }
+  }
+
+  sessionStorage.setItem('punjab_iti_admin_token', adminToken);
+  sessionStorage.setItem('punjab_iti_admin_user', currentAdminUser);
+
+  const modalEl = document.getElementById('loginModal');
+  const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+  modalEl.addEventListener('hidden.bs.modal', async function onHide() {
+    modalEl.removeEventListener('hidden.bs.modal', onHide);
+    document.getElementById('loginForm').reset();
+    unlockAdminTabs(true);
+    await fetchStudents(true);
+    renderAdminTable();
+    applyClassification();
+  });
+  modal.hide();
+});
+
+async function logoutAdmin() {
+  adminToken = '';
+  currentAdminUser = '';
+  sessionStorage.removeItem('punjab_iti_admin_token');
+  sessionStorage.removeItem('punjab_iti_admin_user');
+  document.getElementById('adminTabContainer')?.classList.add('d-none');
+  document.getElementById('itisTabContainer')?.classList.add('d-none');
+  document.getElementById('settingsTabContainer')?.classList.add('d-none');
+  switchTab('home-tab');
+  await fetchStudents(true);
+  applyClassification();
+}
+
+async function renderAdminTable() {
+  await fetchStudents();
+  const dist = document.getElementById('adminDistrictFilter')?.value || 'ALL';
+  const trade = document.getElementById('adminTradeFilter')?.value || 'ALL';
+  const rows = allStudents.filter(s => (dist === 'ALL' || s.district === dist) && (trade === 'ALL' || s.tradeName === trade));
+
+  document.getElementById('adminTableBody').innerHTML = rows.map((s, idx) => `
+    <tr>
+      <td style="text-align:center;">${idx + 1}</td>
+      <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
+      <td><strong>${escapeHtml(s.name)}</strong></td>
+      <td>${escapeHtml(s.district)}</td>
+      <td style="max-width:190px;">${escapeHtml(s.itiName)}</td>
+      <td>${escapeHtml(s.tradeCode || s.tradeName)}</td>
+      <td><code>${escapeHtml(s.aadhaar || '—')}</code><br><small class="text-muted">${escapeHtml(s.prnNo || 'No PRN')}</small></td>
+      <td>${escapeHtml(s.mobile)}</td>
+      <td style="text-align:center; white-space:nowrap;">
+        <button class="btn-view" onclick="viewStudentModal('${escapeHtml(s.id)}')">👁 View</button>
+        <button class="btn-orange" style="padding:5px 9px; font-size:11.5px;" onclick="openEditModal('${escapeHtml(s.id)}')">✏️ Edit</button>
+        <button class="btn-pdf" onclick="downloadPDF('${escapeHtml(s.id)}')">📄 PDF</button>
+        <button class="btn-del" onclick="handleDeleteStudent('${escapeHtml(s.id)}')">🗑</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="9" class="text-center py-4 text-muted">No student records found.</td></tr>';
+}
+
+function loadAdminSettingsView() {
+  const userEl = document.getElementById('newAdminUser');
+  if (userEl) userEl.value = currentAdminUser || DEFAULT_ADMIN_USER;
+  const cloudEl = document.getElementById('cloudApiUrlInput');
+  if (cloudEl) cloudEl.value = localStorage.getItem(CLOUD_API_STORAGE_KEY) || '';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('adminCredsForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const newUsername = document.getElementById('newAdminUser').value.trim();
+    const newPassword = document.getElementById('newAdminPass').value;
+    const confirmPass = document.getElementById('confirmAdminPass').value;
+    const msg = document.getElementById('adminCredsMsg');
+
+    if (newPassword !== confirmPass) {
+      msg.className = 'small fw-semibold mt-2 text-danger';
+      msg.textContent = '❌ Passwords do not match.';
+      return;
+    }
+
+    try {
+      if (!_usingLocalFallback && !getApiBase().includes('script.google.com')) {
+        const res = await fetch(`${getApiBase()}/api/admin/update`, {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ newUsername, newPassword })
+        });
+        const json = await res.json();
+        if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Failed to update credentials');
+      }
+      const passHash = await sha256Hex(newPassword);
+      localStorage.setItem(STATIC_ADMIN_KEY, JSON.stringify({ username: newUsername, passHash }));
+      currentAdminUser = newUsername;
+      sessionStorage.setItem('punjab_iti_admin_user', newUsername);
+      document.getElementById('newAdminPass').value = '';
+      document.getElementById('confirmAdminPass').value = '';
+      msg.className = 'small fw-semibold mt-2 text-success';
+      msg.textContent = `✅ Admin credentials updated! Login ID is now "${newUsername}".`;
+    } catch (err) {
+      msg.className = 'small fw-semibold mt-2 text-danger';
+      msg.textContent = '❌ ' + err.message;
+    }
+  });
+});
+
+function saveCloudApiUrl() {
+  const val = (document.getElementById('cloudApiUrlInput')?.value || '').trim();
+  if (!val) return alert('Please enter a valid URL.');
+  localStorage.setItem(CLOUD_API_STORAGE_KEY, val);
+  alert('Cloud API URL saved! Refreshing records...');
+  fetchStudents(true).then(() => { renderDashboard(allStudents); renderAdminTable(); });
+}
+
+function clearCloudApiUrl() {
+  localStorage.removeItem(CLOUD_API_STORAGE_KEY);
+  document.getElementById('cloudApiUrlInput').value = '';
+  alert('Cloud API URL cleared.');
+}
+
+function exportAllJsonBackup() {
+  const blob = new Blob([JSON.stringify(allStudents, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `Punjab_ITI_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+}
+
+async function adminClearAllRecords() {
+  if (!confirm('Are you sure you want to delete ALL student records? This cannot be undone.')) return;
+  if (!_usingLocalFallback && !getApiBase().includes('script.google.com')) {
+    const res = await fetch(`${getApiBase()}/api/students/clear`, { method: 'POST', headers: authHeaders() });
+    if (!res.ok) return alert('Failed to clear records.');
+  }
+  allStudents = [];
+  if (_usingLocalFallback) localStorage.setItem(LOCAL_STORAGE_KEY, '[]');
+  renderAdminTable();
+  renderDashboard(allStudents);
+  applyClassification();
+}
+
+async function handleDeleteStudent(id) {
+  if (!confirm(`Delete student record ${id}?`)) return;
+  await deleteStudentRecord(id);
+  renderAdminTable();
+  loadDashboard(false);
+}
+
+async function handleBulkImport() {
+  const file = document.getElementById('bulkImportFile')?.files[0];
+  const msg = document.getElementById('importStatusMsg');
+  if (!file) { msg.textContent = 'Please select a file first.'; return; }
+
+  try {
+    let records = [];
+    if (file.name.toLowerCase().endsWith('.json')) {
+      records = JSON.parse(await file.text());
+    } else if (window.XLSX) {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf);
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      records = XLSX.utils.sheet_to_json(ws);
+    } else {
+      throw new Error('Spreadsheet parser not loaded.');
+    }
+
+    if (!Array.isArray(records) || !records.length) throw new Error('No rows found in file.');
+
+    if (!_usingLocalFallback) {
+      const res = await fetch(`${getApiBase()}/api/students/import`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ records })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || 'Import failed');
+      msg.textContent = `✅ Imported ${json.inserted} student records!`;
+    } else {
+      for (const r of records) {
+        if (r.name && r.district) await createStudentRecord(r);
+      }
+      msg.textContent = `✅ Imported ${records.length} student records locally!`;
+    }
+
+    await fetchStudents(true);
+    renderAdminTable();
+    loadDashboard(false);
+  } catch (err) {
+    msg.textContent = '❌ ' + err.message;
+  }
+}
+
+// ── ITI DIRECTORY STATUS ────────────────────────────────────────
+let _itiRowsCache = [];
+
+async function renderItiDirectory() {
+  await fetchStudents();
+  const byIti = {};
+  allStudents.forEach(s => {
+    const key = (s.itiName || '').trim().toLowerCase();
+    if (!byIti[key]) byIti[key] = { count: 0, trades: new Set() };
+    byIti[key].count++;
+    if (s.tradeCode || s.tradeName) byIti[key].trades.add(s.tradeCode || s.tradeName);
+  });
+
+  _itiRowsCache = (window.ITI_MASTER_DATA || []).map(iti => {
+    const info = byIti[iti.itiName.trim().toLowerCase()];
+    return {
+      ...iti,
+      studentCount: info ? info.count : 0,
+      trades: info ? Array.from(info.trades) : []
+    };
+  });
+
+  const activeCount = _itiRowsCache.filter(i => i.studentCount > 0).length;
+  document.getElementById('itiKpiTotal').textContent = _itiRowsCache.length;
+  document.getElementById('itiKpiActive').textContent = activeCount;
+  document.getElementById('itiKpiStudents').textContent = allStudents.length;
+
+  filterItiDirectory();
+}
+
+function filterItiDirectory() {
+  const q = (document.getElementById('itiSearch')?.value || '').trim().toLowerCase();
+  const dist = document.getElementById('itiDistrictFilter')?.value || '';
+  const type = document.getElementById('itiTypeFilter')?.value || '';
+
+  const rows = _itiRowsCache.filter(i => {
+    if (dist && i.district !== dist) return false;
+    if (type && i.itiType !== type) return false;
+    if (q && !`${i.itiName} ${i.district} ${i.itiCode}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  document.getElementById('itiDirectoryBody').innerHTML = rows.map((i, idx) => {
+    const typeCls = i.itiType.includes('Women') ? 'women' : i.itiType.includes('Private') ? 'private' : 'govt';
+    const statusBadge = i.studentCount > 0
+      ? '<span class="status-badge active">✓ Active</span>'
+      : '<span class="status-badge pending">⏳ Pending Data</span>';
+    return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${escapeHtml(i.itiName)}</strong></td>
+        <td>${escapeHtml(i.district)}</td>
+        <td><code>${escapeHtml(i.itiCode)}</code></td>
+        <td><span class="type-badge ${typeCls}">${escapeHtml(i.itiType)}</span></td>
+        <td style="font-weight:800; color:#ffb84d;">${i.studentCount}</td>
+        <td>${i.trades.length ? escapeHtml(i.trades.join(', ')) : '—'}</td>
+        <td>${statusBadge}</td>
+      </tr>`;
+  }).join('') || '<tr><td colspan="8" class="text-center py-4">No ITIs match filters.</td></tr>';
+}
+
+function exportItiDirectoryExcel() {
+  if (!window.XLSX || !_itiRowsCache.length) return;
+  const wb = XLSX.utils.book_new();
+  const rows = [
+    ['S.No', 'ITI Name', 'District', 'ITI Code', 'ITI Type', 'Registered Students', 'Active Trades'],
+    ..._itiRowsCache.map((i, idx) => [idx + 1, i.itiName, i.district, i.itiCode, i.itiType, i.studentCount, i.trades.join(', ')])
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Punjab ITIs');
+  XLSX.writeFile(wb, `Punjab_ITI_Directory_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+// ── VIEW STUDENT MODAL & A4 PDF SLIP ────────────────────────────
+function viewStudentModal(id) {
+  const s = allStudents.find(x => x.id === id);
+  if (!s) return;
+  document.getElementById('studentDetailBody').innerHTML = `
+    <div class="row g-3 small">
+      <div class="col-md-6"><strong>Submission ID:</strong> <span class="id-badge">${escapeHtml(s.id)}</span></div>
+      <div class="col-md-6"><strong>Session:</strong> ${escapeHtml(s.session || '—')}</div>
+      <div class="col-md-6"><strong>Student Name:</strong> ${escapeHtml(s.name)}</div>
+      <div class="col-md-6"><strong>Father / Mother:</strong> ${escapeHtml(s.fatherName)} / ${escapeHtml(s.motherName || '—')}</div>
+      <div class="col-md-4"><strong>DOB:</strong> ${escapeHtml(formatDobDisplay(s.dob))}</div>
+      <div class="col-md-4"><strong>Gender:</strong> ${escapeHtml(s.gender)}</div>
+      <div class="col-md-4"><strong>Category:</strong> ${escapeHtml(s.category)}</div>
+      <div class="col-md-6"><strong>District:</strong> ${escapeHtml(s.district)}</div>
+      <div class="col-md-6"><strong>ITI Institute:</strong> ${escapeHtml(s.itiName)} (${escapeHtml(s.itiType)})</div>
+      <div class="col-md-12"><strong>Trade:</strong> ${escapeHtml(s.tradeName)}</div>
+      <div class="col-md-4"><strong>Aadhaar:</strong> ${escapeHtml(s.aadhaar || '—')}</div>
+      <div class="col-md-4"><strong>PRN (SIDH):</strong> ${escapeHtml(s.prnNo || '—')}</div>
+      <div class="col-md-4"><strong>APAAR ID:</strong> ${escapeHtml(s.apaarNo || '—')}</div>
+      <div class="col-md-4"><strong>Area Type:</strong> ${escapeHtml(s.areaType)}</div>
+      <div class="col-md-4"><strong>Career Goal:</strong> ${escapeHtml(s.careerGoal)}</div>
+      <div class="col-md-4"><strong>Mobile:</strong> ${escapeHtml(s.mobile)}</div>
+      <div class="col-md-12"><strong>Email:</strong> ${escapeHtml(s.email || '—')}</div>
+      <div class="col-12"><strong>Address:</strong> ${escapeHtml(s.address)} ${s.pinCode ? `- ${escapeHtml(s.pinCode)}` : ''}</div>
+    </div>`;
+  document.getElementById('modalEditStudentBtn').classList.toggle('d-none', !adminToken);
+  document.getElementById('modalEditStudentBtn').onclick = () => {
+    bootstrap.Modal.getInstance(document.getElementById('studentDetailModal'))?.hide();
+    openEditModal(s.id);
+  };
+  document.getElementById('modalDownloadPdfBtn').onclick = () => downloadPDF(s.id, s);
+  new bootstrap.Modal(document.getElementById('studentDetailModal')).show();
+}
+
+function openEditModal(id) {
+  const s = allStudents.find(x => x.id === id);
+  if (!s) return;
+  document.getElementById('editStudentId').value = s.id;
+  document.getElementById('editName').value = s.name || '';
+  document.getElementById('editFatherName').value = s.fatherName || '';
+  setDobDropdowns('editDobDay', 'editDobMonth', 'editDobYear', s.dob);
+  document.getElementById('editDistrict').value = s.district || '';
+  document.getElementById('editItiName').value = s.itiName || '';
+  document.getElementById('editTrade').value = s.tradeName || '';
+  document.getElementById('editGender').value = s.gender || 'Female';
+  document.getElementById('editCategory').value = s.category || 'General';
+  document.getElementById('editAadhaar').value = s.aadhaar || '';
+  document.getElementById('editPrnNo').value = s.prnNo || '';
+  document.getElementById('editApaarNo').value = s.apaarNo || '';
+  document.getElementById('editArea').value = s.areaType || 'Rural';
+  document.getElementById('editCareer').value = s.careerGoal || 'Job Placement';
+  document.getElementById('editMobile').value = s.mobile || '';
+  document.getElementById('editAddress').value = s.address || '';
+  new bootstrap.Modal(document.getElementById('editStudentModal')).show();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('editStudentForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const id = document.getElementById('editStudentId').value;
+    const tradeEl = document.getElementById('editTrade');
+    const tradeOpt = tradeEl.selectedOptions[0];
+    const dob = getDobFromDropdowns('editDobDay', 'editDobMonth', 'editDobYear');
+    if (!dob) return alert('Please select a valid Date of Birth (DD / MM / YYYY).');
+    const aadhaar = document.getElementById('editAadhaar').value.trim();
+    if (!/^[0-9]{12}$/.test(aadhaar)) return alert('Aadhaar Number is compulsory and must be 12 digits.');
+    const apaarNo = document.getElementById('editApaarNo').value.trim();
+    if (apaarNo && !/^[0-9]{12}$/.test(apaarNo)) return alert('APAAR Number must be 12 digits if entered.');
+    try {
+      await updateStudentRecord(id, {
+        name: document.getElementById('editName').value.trim(),
+        fatherName: document.getElementById('editFatherName').value.trim(),
+        dob,
+        district: document.getElementById('editDistrict').value,
+        itiName: document.getElementById('editItiName').value.trim(),
+        tradeName: tradeEl.value,
+        tradeCode: tradeOpt?.dataset?.code || '',
+        tradeSector: tradeOpt?.dataset?.sector || '',
+        gender: document.getElementById('editGender').value,
+        category: document.getElementById('editCategory').value,
+        aadhaar,
+        prnNo: document.getElementById('editPrnNo').value.trim(),
+        apaarNo,
+        areaType: document.getElementById('editArea').value,
+        careerGoal: document.getElementById('editCareer').value,
+        mobile: document.getElementById('editMobile').value.trim(),
+        address: document.getElementById('editAddress').value.trim()
+      });
+      bootstrap.Modal.getInstance(document.getElementById('editStudentModal'))?.hide();
+      renderDashboard(allStudents);
+      applyClassification();
+      if (!document.getElementById('adminTabContainer').classList.contains('d-none')) {
+        renderAdminTable();
+      }
+    } catch (err) {
+      alert('Failed to update student: ' + err.message);
+    }
+  });
+});
+
+async function downloadPDF(id, directRecord = null) {
+  const item = directRecord || allStudents.find(s => s.id === id);
+  if (!item) return alert('Student record not found.');
+  if (!window.html2canvas || !window.jspdf) return alert('PDF libraries are still loading.');
+
+  const setText = (elId, val) => {
+    const el = document.getElementById(elId);
+    if (el) el.textContent = (val !== undefined && val !== null && String(val).trim() !== '') ? String(val) : '—';
+  };
+
+  setText('pdfId', item.id);
+  setText('pdfSession', item.session || '—');
+  setText('pdfDistrict', item.district);
+  setText('pdfName', item.name);
+  setText('pdfParents', `${item.fatherName || '—'} / ${item.motherName || '—'}`);
+  setText('pdfDobGender', `${formatDobDisplay(item.dob)} | ${item.gender || '—'}`);
+  setText('pdfCatArea', `${item.category || '—'} | ${item.areaType || '—'}`);
+  setText('pdfItiName', item.itiName);
+  setText('pdfItiTypeCode', `${item.itiType || '—'} (${item.itiCode || 'N/A'})`);
+  setText('pdfTrade', item.tradeName);
+  setText('pdfPrnNo', item.prnNo || '—');
+  setText('pdfApaarNo', item.apaarNo || '—');
+  setText('pdfCareer', item.careerGoal);
+  setText('pdfMobile', item.mobile);
+  setText('pdfEmail', item.email || '—');
+  setText('pdfAadhaar', item.aadhaar || '—');
+  setText('pdfPin', item.pinCode || '—');
+  setText('pdfAddress', item.address);
+
+  const photoEl = document.getElementById('pdfPhoto');
+  const photoPh = document.getElementById('pdfPhotoPlaceholder');
+  const sigEl = document.getElementById('pdfSig');
+  const sigPh = document.getElementById('pdfSigPlaceholder');
+
+  if (item.photoBase64) {
+    photoEl.src = item.photoBase64;
+    photoEl.style.display = 'block';
+    photoPh.style.display = 'none';
+  } else {
+    photoEl.style.display = 'none';
+    photoPh.style.display = 'block';
+  }
+
+  if (item.sigBase64) {
+    sigEl.src = item.sigBase64;
+    sigEl.style.display = 'block';
+    sigPh.style.display = 'none';
+  } else {
+    sigEl.style.display = 'none';
+    sigPh.style.display = 'block';
+  }
+
+  const wrapper = document.getElementById('pdfWrapper');
+  const template = document.getElementById('pdfTemplate');
+  wrapper.style.left = '0';
+  wrapper.style.zIndex = '99999';
+
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    const canvas = await html2canvas(template, { scale: 2, width: 794, height: 1122, backgroundColor: '#ffffff', useCORS: true });
+    const pdf = new jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.96), 'JPEG', 0, 0, 210, 297);
+    const safeName = String(item.name || 'Student').replace(/[^\w\s-]/g, '').replace(/\s+/g, '_');
+    pdf.save(`${item.id}_${safeName}_ITI_Slip.pdf`);
+  } finally {
+    wrapper.style.left = '-10000px';
+    wrapper.style.zIndex = '-1';
+  }
+}

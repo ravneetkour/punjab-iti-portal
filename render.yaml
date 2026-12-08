@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: punjab-iti-portal
+    env: python
+    buildCommand: ""
+    startCommand: python server.py
+    envVars:
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASS
+        sync: false

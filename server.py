@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""
+Punjab ITI Student Registration & Classification Portal — Local Server & SQLite API
+Zero external dependencies (uses Python standard library: http.server + sqlite3 + json).
+"""
+
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import random
+import secrets
+import sqlite3
+import string
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "iti_students.db")
+PORT = int(os.environ.get("PORT", 8080))
+HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
+ADMIN_TOKENS = set()
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
+    return f"{salt}${digest}"
+
+
+def verify_password(password, stored):
+    try:
+        salt, digest = stored.split("$", 1)
+        check = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000).hex()
+        return hmac.compare_digest(check, digest)
+    except Exception:
+        return False
+
+# Register GeoJSON & SVG MIME types explicitly for Windows
+mimetypes.add_type("application/geo+json", ".geojson")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS students (
+                id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                state TEXT DEFAULT 'PUNJAB',
+                district TEXT NOT NULL,
+                itiCode TEXT DEFAULT '',
+                itiName TEXT NOT NULL,
+                itiType TEXT DEFAULT 'Govt. ITI',
+                tradeCode TEXT DEFAULT '',
+                tradeName TEXT NOT NULL,
+                tradeSector TEXT DEFAULT '',
+                session TEXT NOT NULL,
+                yearLevel TEXT NOT NULL,
+                shift TEXT DEFAULT 'Shift 1',
+                rollNo TEXT DEFAULT '',
+                name TEXT NOT NULL,
+                fatherName TEXT NOT NULL,
+                motherName TEXT DEFAULT '',
+                dob TEXT NOT NULL,
+                gender TEXT NOT NULL,
+                category TEXT NOT NULL,
+                qualification TEXT NOT NULL,
+                marksPct TEXT DEFAULT '',
+                areaType TEXT NOT NULL,
+                careerGoal TEXT NOT NULL,
+                aadhaar TEXT NOT NULL DEFAULT '',
+                prnNo TEXT DEFAULT '',
+                apaarNo TEXT DEFAULT '',
+                mobile TEXT NOT NULL,
+                email TEXT DEFAULT '',
+                address TEXT NOT NULL,
+                pinCode TEXT DEFAULT '',
+                photoBase64 TEXT DEFAULT '',
+                sigBase64 TEXT DEFAULT ''
+            )
+            """
+        )
+        # Ensure columns exist on existing DBs
+        for col in ("prnNo", "apaarNo"):
+            try:
+                conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+
+        # Admin credentials table
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS admins (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                username TEXT NOT NULL,
+                passwordHash TEXT NOT NULL,
+                updatedAt TEXT NOT NULL
+            )
+            """
+        )
+        admin_row = conn.execute("SELECT username FROM admins WHERE id = 1").fetchone()
+        if not admin_row:
+            default_user = os.environ.get("ADMIN_USER", "admin")
+            default_pass = os.environ.get("ADMIN_PASS", "PunjabITI@2026")
+            conn.execute(
+                "INSERT INTO admins (id, username, passwordHash, updatedAt) VALUES (1, ?, ?, ?)",
+                (default_user, hash_password(default_pass), datetime.now(timezone.utc).isoformat()),
+            )
+        conn.commit()
+        cur = conn.execute("SELECT COUNT(*) FROM students")
+        count = cur.fetchone()[0]
+        if count == 0:
+            seed_sample_students(conn)
+
+
+def generate_id(existing_ids=None):
+    existing_ids = existing_ids or set()
+    while True:
+        code = "".join(random.choices(string.digits, k=6))
+        sid = f"ITI-PB-{code}"
+        if sid not in existing_ids:
+            return sid
+
+
+def seed_sample_students(conn):
+    """Seeds the exact 25 student allocation records across Rupnagar, S.A.S Nagar, and SBS Nagar ITIs."""
+    user_iti_slots = [
+        ("RUPNAGAR", "GR03000172", "Govt. ITI (W) Morinda", "Govt. ITI (Women)", "Female", 4),
+        ("RUPNAGAR", "GR03000170", "Govt. ITI Rupnagar", "Govt. ITI", "Male", 3),
+        ("S.A.S NAGAR", "GR03000182", "Govt. ITI (W) Kharar", "Govt. ITI (Women)", "Female", 2),
+        ("S.A.S NAGAR", "GR03000183", "Govt. ITI (W) S.B.S", "Govt. ITI (Women)", "Female", 1),
+        ("SBS NAGAR", "GR03000200", "Govt. ITI (W) SBS Nagar", "Govt. ITI (Women)", "Female", 3),
+        ("RUPNAGAR", "GR03000171", "Govt. ITI (W) Rupnagar", "Govt. ITI (Women)", "Female", 5),
+        ("S.A.S NAGAR", "GR03000181", "Govt. ITI (W) SAS Nagar (Mohali)", "Govt. ITI (Women)", "Female", 3),
+        ("RUPNAGAR", "GR03000173", "Govt. ITI Anandpur Sahib", "Govt. ITI", "Male", 4),
+    ]
+
+    now = datetime.now(timezone.utc).isoformat()
+    used_ids = set()
+    seq = 1
+    for district, iti_code, iti_name, iti_type, default_gender, count in user_iti_slots:
+        for slot_num in range(1, count + 1):
+            sid = generate_id(used_ids)
+            used_ids.add(sid)
+            student_name = f"Student {seq:02d} ({iti_name})"
+            conn.execute(
+                """
+                INSERT INTO students (
+                    id, timestamp, state, district, itiCode, itiName, itiType,
+                    tradeCode, tradeName, tradeSector, session, yearLevel, shift,
+                    rollNo, name, fatherName, motherName, dob, gender, category,
+                    qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
+                    mobile, email, address, pinCode, photoBase64, sigBase64
+                ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, 'COPA', 'Computer Operator & Programming Assistant (COPA)', 'IT & Computing', '2025-26', '', '', '', ?, 'Pending Father Name', '', '01-01-2005', ?, 'General', '', '', 'Rural', 'Job Placement', ?, '', '', '9000000000', '', ?, '', '', '')
+                """,
+                (
+                    sid, now, district, iti_code, iti_name, iti_type,
+                    student_name, default_gender, f"99990000{seq:04d}",
+                    f"{iti_name}, Dist. {district.title()}, Punjab"
+                ),
+            )
+            seq += 1
+    conn.commit()
+
+
+class PortalHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=BASE_DIR, **kwargs)
+
+    def _send_json(self, data, status=200):
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _is_admin(self):
+        token = self.headers.get("X-Admin-Token", "").strip()
+        return bool(token and token in ADMIN_TOKENS)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token")
+        self.end_headers()
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/"):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+        else:
+            super().do_HEAD()
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
+            with get_conn() as conn:
+                cnt = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
+            return self._send_json({"status": "ok", "count": cnt})
+
+        if parsed.path == "/api/students":
+            is_admin = self._is_admin()
+            with get_conn() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM students ORDER BY timestamp DESC, rowid DESC"
+                ).fetchall()
+                data = []
+                for r in rows:
+                    d = dict(r)
+                    if not is_admin:
+                        # Mask sensitive identifiers for public visitors
+                        aa = str(d.get("aadhaar") or "")
+                        d["aadhaar"] = ("XXXX-XXXX-" + aa[-4:]) if len(aa) >= 4 else ""
+                        mob = str(d.get("mobile") or "")
+                        d["mobile"] = (mob[:2] + "XXXXXX" + mob[-2:]) if len(mob) >= 6 else ""
+                        d["email"] = ""
+                        d["photoBase64"] = ""
+                        d["sigBase64"] = ""
+                    data.append(d)
+            return self._send_json(data)
+
+        return super().do_GET()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", 0))
+        raw_body = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except json.JSONDecodeError:
+            return self._send_json({"status": "error", "message": "Invalid JSON body"}, 400)
+
+        if parsed.path == "/api/admin/login":
+            user = str(body.get("username", "")).strip()
+            pwd = str(body.get("password", ""))
+            with get_conn() as conn:
+                row = conn.execute("SELECT username, passwordHash FROM admins WHERE id = 1").fetchone()
+            if row and user == row["username"] and verify_password(pwd, row["passwordHash"]):
+                token = secrets.token_urlsafe(32)
+                ADMIN_TOKENS.add(token)
+                return self._send_json({"status": "success", "token": token, "username": row["username"]})
+            return self._send_json({"status": "error", "message": "Invalid Admin ID or Password"}, 401)
+
+        if parsed.path == "/api/admin/update":
+            if not self._is_admin():
+                return self._send_json({"status": "error", "message": "Unauthorized"}, 401)
+            new_user = str(body.get("newUsername", "")).strip()
+            new_pass = str(body.get("newPassword", "")).strip()
+            if len(new_user) < 3 or len(new_pass) < 6:
+                return self._send_json({"status": "error", "message": "Username min 3 chars and Password min 6 chars"}, 400)
+            with get_conn() as conn:
+                conn.execute(
+                    "UPDATE admins SET username = ?, passwordHash = ?, updatedAt = ? WHERE id = 1",
+                    (new_user, hash_password(new_pass), datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+            return self._send_json({"status": "success", "username": new_user})
+
+        if parsed.path == "/api/students/clear":
+            if not self._is_admin():
+                return self._send_json({"status": "error", "message": "Unauthorized"}, 401)
+            with get_conn() as conn:
+                conn.execute("DELETE FROM students")
+                conn.commit()
+            return self._send_json({"status": "success"})
+
+        if parsed.path == "/api/students":
+            required = ["district", "itiName", "tradeName", "session", "name", "fatherName", "dob", "gender", "category", "aadhaar", "areaType", "careerGoal", "mobile", "address"]
+            missing = [f for f in required if not str(body.get(f, "")).strip()]
+            if missing:
+                return self._send_json({"status": "error", "message": f"Missing required fields: {', '.join(missing)}"}, 400)
+            aadhaar_val = str(body.get("aadhaar", "")).strip()
+            if not aadhaar_val.isdigit() or len(aadhaar_val) != 12:
+                return self._send_json({"status": "error", "message": "Aadhaar must be exactly 12 digits"}, 400)
+
+            with get_conn() as conn:
+                existing = {r[0] for r in conn.execute("SELECT id FROM students").fetchall()}
+                sid = generate_id(existing)
+                ts = datetime.now(timezone.utc).isoformat()
+                conn.execute(
+                    """
+                    INSERT INTO students (
+                        id, timestamp, state, district, itiCode, itiName, itiType,
+                        tradeCode, tradeName, tradeSector, session, yearLevel, shift,
+                        rollNo, name, fatherName, motherName, dob, gender, category,
+                        qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
+                        mobile, email, address, pinCode, photoBase64, sigBase64
+                    ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sid, ts,
+                        str(body.get("district", "")).strip().upper(),
+                        str(body.get("itiCode", "")).strip(),
+                        str(body.get("itiName", "")).strip(),
+                        str(body.get("itiType", "Govt. ITI")).strip(),
+                        str(body.get("tradeCode", "")).strip(),
+                        str(body.get("tradeName", "")).strip(),
+                        str(body.get("tradeSector", "")).strip(),
+                        str(body.get("session", "")).strip(),
+                        str(body.get("name", "")).strip(),
+                        str(body.get("fatherName", "")).strip(),
+                        str(body.get("motherName", "")).strip(),
+                        str(body.get("dob", "")).strip(),
+                        str(body.get("gender", "")).strip(),
+                        str(body.get("category", "")).strip(),
+                        str(body.get("areaType", "")).strip(),
+                        str(body.get("careerGoal", "")).strip(),
+                        aadhaar_val,
+                        str(body.get("prnNo", "")).strip(),
+                        str(body.get("apaarNo", "")).strip(),
+                        str(body.get("mobile", "")).strip(),
+                        str(body.get("email", "")).strip(),
+                        str(body.get("address", "")).strip(),
+                        str(body.get("pinCode", "")).strip(),
+                        str(body.get("photoBase64", "")),
+                        str(body.get("sigBase64", "")),
+                    ),
+                )
+                conn.commit()
+                created = dict(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
+            return self._send_json({"status": "success", "id": sid, "student": created}, 201)
+
+        if parsed.path == "/api/students/import":
+            if not self._is_admin():
+                return self._send_json({"status": "error", "message": "Admin login required for bulk import"}, 401)
+            records = body.get("records", []) if isinstance(body, dict) else body
+            if not isinstance(records, list) or not records:
+                return self._send_json({"status": "error", "message": "Provide a non-empty list of records"}, 400)
+            inserted = 0
+            with get_conn() as conn:
+                existing = {r[0] for r in conn.execute("SELECT id FROM students").fetchall()}
+                ts = datetime.now(timezone.utc).isoformat()
+                for rec in records:
+                    if not isinstance(rec, dict) or not rec.get("name") or not rec.get("district"):
+                        continue
+                    sid = str(rec.get("id") or "").strip() or generate_id(existing)
+                    if sid in existing:
+                        sid = generate_id(existing)
+                    existing.add(sid)
+                    conn.execute(
+                        """
+                        INSERT INTO students (
+                            id, timestamp, state, district, itiCode, itiName, itiType,
+                            tradeCode, tradeName, tradeSector, session, yearLevel, shift,
+                            rollNo, name, fatherName, motherName, dob, gender, category,
+                            qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
+                            mobile, email, address, pinCode, photoBase64, sigBase64
+                        ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')
+                        """,
+                        (
+                            sid, rec.get("timestamp", ts),
+                            str(rec.get("district", "")).strip().upper(),
+                            str(rec.get("itiCode", "")).strip(),
+                            str(rec.get("itiName", "Govt. ITI")).strip(),
+                            str(rec.get("itiType", "Govt. ITI")).strip(),
+                            str(rec.get("tradeCode", "")).strip(),
+                            str(rec.get("tradeName", "COPA")).strip(),
+                            str(rec.get("tradeSector", "")).strip(),
+                            str(rec.get("session", "2025-26")).strip(),
+                            str(rec.get("name", "")).strip(),
+                            str(rec.get("fatherName", "")).strip(),
+                            str(rec.get("motherName", "")).strip(),
+                            str(rec.get("dob", "01-01-2005")).strip(),
+                            str(rec.get("gender", "Male")).strip(),
+                            str(rec.get("category", "General")).strip(),
+                            str(rec.get("areaType", "Rural")).strip(),
+                            str(rec.get("careerGoal", "Job Placement")).strip(),
+                            str(rec.get("aadhaar", "")).strip(),
+                            str(rec.get("prnNo", "")).strip(),
+                            str(rec.get("apaarNo", "")).strip(),
+                            str(rec.get("mobile", "")).strip(),
+                            str(rec.get("email", "")).strip(),
+                            str(rec.get("address", "")).strip(),
+                            str(rec.get("pinCode", "")).strip(),
+                        ),
+                    )
+                    inserted += 1
+                conn.commit()
+            return self._send_json({"status": "success", "inserted": inserted})
+
+        return self._send_json({"status": "error", "message": "Endpoint not found"}, 404)
+
+    def do_PUT(self):
+        if not self._is_admin():
+            return self._send_json({"status": "error", "message": "Admin login required"}, 401)
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/students/"):
+            return self._send_json({"status": "error", "message": "Endpoint not found"}, 404)
+        sid = parsed.path.split("/api/students/", 1)[1].strip("/")
+        length = int(self.headers.get("Content-Length", 0))
+        raw_body = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except json.JSONDecodeError:
+            return self._send_json({"status": "error", "message": "Invalid JSON body"}, 400)
+
+        editable_fields = [
+            "district", "itiCode", "itiName", "itiType", "tradeCode", "tradeName",
+            "tradeSector", "session", "name", "fatherName", "motherName", "dob",
+            "gender", "category", "areaType", "careerGoal", "aadhaar", "prnNo",
+            "apaarNo", "mobile", "email", "address", "pinCode"
+        ]
+        updates = []
+        params = []
+        for field in editable_fields:
+            if field in body:
+                val = str(body[field]).strip()
+                if field == "district":
+                    val = val.upper()
+                updates.append(f"{field} = ?")
+                params.append(val)
+
+        if not updates:
+            return self._send_json({"status": "error", "message": "No fields to update"}, 400)
+
+        params.append(sid)
+        with get_conn() as conn:
+            cur = conn.execute(f"UPDATE students SET {', '.join(updates)} WHERE id = ?", params)
+            conn.commit()
+            if cur.rowcount == 0:
+                return self._send_json({"status": "error", "message": "Record not found"}, 404)
+            updated = dict(conn.execute("SELECT * FROM students WHERE id = ?", (sid,)).fetchone())
+        return self._send_json({"status": "success", "student": updated})
+
+    def do_DELETE(self):
+        if not self._is_admin():
+            return self._send_json({"status": "error", "message": "Admin login required"}, 401)
+        parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/students/"):
+            sid = parsed.path.split("/api/students/", 1)[1].strip("/")
+            with get_conn() as conn:
+                cur = conn.execute("DELETE FROM students WHERE id = ?", (sid,))
+                conn.commit()
+                if cur.rowcount == 0:
+                    return self._send_json({"status": "error", "message": "Record not found"}, 404)
+            return self._send_json({"status": "success", "deleted": sid})
+        return self._send_json({"status": "error", "message": "Endpoint not found"}, 404)
+
+
+if __name__ == "__main__":
+    init_db()
+    server = ThreadingHTTPServer((HOST, PORT), PortalHandler)
+    print(f"Punjab ITI Student Portal running at http://{HOST}:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down server.")
+        server.server_close()

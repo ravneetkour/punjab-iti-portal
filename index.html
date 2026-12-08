@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Punjab ITI Portal — Student Registration &amp; Data Classification</title>
+  <meta name="description"
+    content="Official Punjab ITI Student Information & Classification Portal across all 23 districts of Punjab. Collect student details and classify data effortlessly by District, Trade, Category, Qualification, Gender, and Area.">
+
+  <link rel="preload" href="punjab_districts.geojson" as="fetch" crossorigin>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link href="style.css" rel="stylesheet">
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+</head>
+
+<body>
+
+  <!-- ══════════════════════════════════════════
+       PAGE HEADER
+  ══════════════════════════════════════════ -->
+  <header class="portal-header">
+    <div class="header-inner">
+      <div class="header-logos">
+        <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI Emblem">
+        <div class="header-divider"></div>
+        <img src="assets/skill-emblem.svg" alt="NCVT SCVT Skill Emblem">
+      </div>
+
+      <div class="header-text">
+        <div class="header-badge">📋 Punjab ITI Student Information &amp; Classification Portal</div>
+        <div class="header-title">
+          Punjab <span>ITI</span> — Student Portal &amp; Data Hub
+        </div>
+        <div class="header-sub">
+          <strong style="color:rgba(255,255,255,0.92);">Department of Technical Education &amp; Industrial Training, Punjab</strong><br>
+          Covering All 23 Districts &bull; Govt., Women &amp; Private ITIs &bull; NCVT / SCVT Trades
+        </div>
+      </div>
+
+      <div class="header-admin-link">
+        <a href="#" onclick="switchTab('home-tab'); return false;">🏠 Home</a>
+        <a href="#" onclick="switchTab('form-tab'); return false;">📝 Student Form</a>
+        <a href="#" onclick="switchTab('classify-tab'); return false;">📊 Classify Data</a>
+        <a href="#" data-bs-toggle="modal" data-bs-target="#loginModal" id="adminLoginTrigger">🔐 Admin</a>
+      </div>
+    </div>
+    <div class="header-stripe"></div>
+  </header>
+
+  <!-- ══════════════════════════════════════════
+       MAIN CONTENT
+  ══════════════════════════════════════════ -->
+  <main class="portal-main">
+
+    <!-- TAB BAR -->
+    <ul class="portal-tabs nav" id="portalTab" role="tablist">
+      <li class="nav-item">
+        <button class="nav-link active" id="home-tab" data-bs-toggle="tab" data-bs-target="#home-pane" type="button" role="tab">
+          🏠 Home &amp; Analytics
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" id="form-tab" data-bs-toggle="tab" data-bs-target="#form-pane" type="button" role="tab">
+          📝 Student Registration
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" id="classify-tab" data-bs-toggle="tab" data-bs-target="#classify-pane" type="button" role="tab">
+          📊 Classification Data
+        </button>
+      </li>
+      <li class="nav-item d-none" id="adminTabContainer">
+        <button class="nav-link" id="admin-tab" data-bs-toggle="tab" data-bs-target="#admin-pane" type="button" role="tab">
+          🛡️ Admin Records
+        </button>
+      </li>
+      <li class="nav-item d-none" id="itisTabContainer">
+        <button class="nav-link" id="itis-tab" data-bs-toggle="tab" data-bs-target="#itis-pane" type="button" role="tab">
+          🏛️ ITI Directory
+        </button>
+      </li>
+      <li class="nav-item d-none" id="settingsTabContainer">
+        <button class="nav-link" id="settings-tab" data-bs-toggle="tab" data-bs-target="#settings-pane" type="button" role="tab">
+          ⚙️ Admin Settings
+        </button>
+      </li>
+    </ul>
+
+    <div class="tab-content" id="portalTabContent">
+
+      <!-- ══ 1. HOME & ANALYTICS PANE ══ -->
+      <div class="tab-pane fade show active" id="home-pane" role="tabpanel">
+        <div class="home-hero">
+          <div class="hero-orb orb-1"></div>
+          <div class="hero-orb orb-2"></div>
+          <div class="hero-orb orb-3"></div>
+          <div class="hero-grid"></div>
+
+          <div class="hero-content">
+            <div class="hero-badge">
+              <span class="badge-dot"></span>
+              <span>Punjab ITIs &times; All 23 Districts</span>
+            </div>
+
+            <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI Portal" class="hero-logo-img">
+
+            <h1 class="hero-title">
+              Punjab ITI <span class="title-accent">Student Data &amp; Classification</span> Portal
+            </h1>
+
+            <p class="hero-subtitle">
+              Unified student registration, basic details collection, and instant multi-dimensional classification across
+              <strong>Govt., Women &amp; Private ITIs</strong> in all <strong>23 Districts of Punjab</strong>.
+            </p>
+
+            <div class="hero-ctas">
+              <button class="cta-primary" onclick="switchTab('form-tab')">
+                <span>📝 Register Student</span>
+                <span>→</span>
+              </button>
+              <button class="cta-secondary" onclick="switchTab('classify-tab')">
+                <span>📊 Classify &amp; Export Data</span>
+              </button>
+            </div>
+
+            <div class="hero-stats">
+              <div class="hero-stat-item">
+                <div class="hero-stat-num" id="heroStatStudents">—</div>
+                <div class="hero-stat-lbl">Registered Students</div>
+              </div>
+              <div class="hero-stat-divider"></div>
+              <div class="hero-stat-item">
+                <div class="hero-stat-num">23</div>
+                <div class="hero-stat-lbl">Punjab Districts</div>
+              </div>
+              <div class="hero-stat-divider"></div>
+              <div class="hero-stat-item">
+                <div class="hero-stat-num" id="heroStatItis">95+</div>
+                <div class="hero-stat-lbl">Punjab ITIs</div>
+              </div>
+              <div class="hero-stat-divider"></div>
+              <div class="hero-stat-item">
+                <div class="hero-stat-num">22</div>
+                <div class="hero-stat-lbl">NCVT / SCVT Trades</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Feature Cards -->
+        <div class="home-features-section">
+          <div class="section-label">Portal Capabilities</div>
+          <h2 class="section-heading">Built for Fast Student Collection &amp; Easy Classification</h2>
+          <p class="section-sub">Collect standardized basic student details from every Punjab ITI and slice, pivot, and export the data in seconds.</p>
+
+          <div class="features-grid">
+            <div class="feat-card feat-card--blue">
+              <div class="feat-icon-wrap">📝</div>
+              <h3 class="feat-title">Basic Student Details</h3>
+              <p class="feat-desc">Captures District, ITI, Trade, Roll No., Personal &amp; Parent Info, Category, Qualification, Rural/Urban area, Contact &amp; Career Goal.</p>
+              <span class="feat-tag">Guided Form</span>
+            </div>
+            <div class="feat-card feat-card--orange">
+              <div class="feat-icon-wrap">📊</div>
+              <h3 class="feat-title">Instant Classification</h3>
+              <p class="feat-desc">Group students effortlessly by District, Trade, Category (SC/BC/OBC/Gen/EWS), Gender, Qualification, or Rural/Urban in one click.</p>
+              <span class="feat-tag">Smart Pivot</span>
+            </div>
+            <div class="feat-card feat-card--green">
+              <div class="feat-icon-wrap">🗺️</div>
+              <h3 class="feat-title">23-District Punjab Map</h3>
+              <p class="feat-desc">Interactive geo-map of Punjab showing district-wise student counts, filterable by individual ITI trades like COPA, Electrician &amp; Fitter.</p>
+              <span class="feat-tag">Geo Analytics</span>
+            </div>
+            <div class="feat-card feat-card--purple">
+              <div class="feat-icon-wrap">🔢</div>
+              <h3 class="feat-title">2D Cross-Tab Matrix</h3>
+              <p class="feat-desc">Generate instant District &times; Trade or Trade &times; Category cross-tabulation tables with automatic row &amp; column totals.</p>
+              <span class="feat-tag">Matrix View</span>
+            </div>
+            <div class="feat-card feat-card--teal">
+              <div class="feat-icon-wrap">📥</div>
+              <h3 class="feat-title">1-Click Excel &amp; CSV</h3>
+              <p class="feat-desc">Export classified summaries, cross-tab matrices, or multi-sheet district-wise Excel workbooks ready for official reporting.</p>
+              <span class="feat-tag">Excel / CSV</span>
+            </div>
+            <div class="feat-card feat-card--red">
+              <div class="feat-icon-wrap">📄</div>
+              <h3 class="feat-title">A4 Student Profile PDF</h3>
+              <p class="feat-desc">Download an official A4 registration slip with photo, digital signature, trade details, and unique Submission ID.</p>
+              <span class="feat-tag">PDF Slip</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Analytics Section -->
+        <div class="home-analytics-section">
+          <div class="analytics-header">
+            <div>
+              <div class="section-label" style="color:rgba(255,255,255,0.72);">Live Portal Insights</div>
+              <h2 class="section-heading" style="color:#fff;">📊 Punjab ITI Student Analytics</h2>
+              <p class="section-sub" style="color:rgba(255,255,255,0.7); margin-bottom:0;">Real-time classification metrics from all registered ITI student records</p>
+            </div>
+            <button class="refresh-btn" onclick="loadDashboard(true)">
+              <span>🔄</span> Refresh Data
+            </button>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">🎓</div>
+              <div class="dash-kpi-val" id="kpiTotalVal">—</div>
+              <div class="dash-kpi-label">Total Students</div>
+            </div>
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">📍</div>
+              <div class="dash-kpi-val" id="kpiDistrictsVal">—</div>
+              <div class="dash-kpi-label">Districts Covered</div>
+            </div>
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">🛠️</div>
+              <div class="dash-kpi-val" id="kpiTradesVal">—</div>
+              <div class="dash-kpi-label">Active Trades</div>
+            </div>
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">🏛️</div>
+              <div class="dash-kpi-val" id="kpiItisVal">—</div>
+              <div class="dash-kpi-label">ITIs Represented</div>
+            </div>
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">👩‍🎓</div>
+              <div class="dash-kpi-val" id="kpiFemaleVal">—</div>
+              <div class="dash-kpi-label">Female Students</div>
+            </div>
+            <div class="dash-kpi">
+              <div class="dash-kpi-icon">🌾</div>
+              <div class="dash-kpi-val" id="kpiRuralVal">—</div>
+              <div class="dash-kpi-label">Rural Students</div>
+            </div>
+          </div>
+
+          <div class="charts-grid-2">
+            <div class="dash-chart-card">
+              <div class="dash-chart-title">🛠️ Students by Trade (Top Trades)</div>
+              <div style="position:relative; height:290px;"><canvas id="chartTrade"></canvas></div>
+            </div>
+            <div class="dash-chart-card">
+              <div class="dash-chart-title">📍 Top 10 Districts</div>
+              <div style="position:relative; height:290px;"><canvas id="chartDistrict"></canvas></div>
+            </div>
+          </div>
+
+          <div class="charts-grid-2">
+            <div class="dash-chart-card">
+              <div class="dash-chart-title">🏷️ Social Category Breakdown</div>
+              <div style="position:relative; height:270px;"><canvas id="chartCategory"></canvas></div>
+            </div>
+            <div class="dash-chart-card">
+              <div class="dash-chart-title">⚧ Gender &amp; Area Classification</div>
+              <div style="position:relative; height:270px;"><canvas id="chartGender"></canvas></div>
+            </div>
+          </div>
+
+          <!-- Punjab District Map -->
+          <div class="dash-chart-card" style="padding:0; overflow:hidden;">
+            <div style="padding:16px 20px 0;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                <div class="dash-chart-title" style="margin:0; border:none; padding:0;">🗺️ Punjab District Participation Map</div>
+                <div id="mapFilterLabel" style="font-size:12px; font-weight:700; color:#ffb84d; text-transform:uppercase;">Showing: All Trades</div>
+              </div>
+              <div id="mapTradeBar" style="display:flex; gap:6px; overflow-x:auto; padding-bottom:12px;">
+                <button onclick="filterMapByTrade('ALL')" data-trade="ALL" class="map-batch-btn map-batch-active">🗂 All Trades</button>
+              </div>
+            </div>
+
+            <div style="position:relative; width:100%;">
+              <div style="position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:900; pointer-events:none; background:rgba(15,30,74,0.85); border:1.5px solid rgba(244,121,32,0.65); border-radius:30px; padding:5px 20px; display:flex; align-items:center; gap:8px; white-space:nowrap;">
+                <span style="font-size:12.5px; font-weight:800; color:#fff; letter-spacing:1.4px;">PUNJAB ITIs</span>
+                <span style="font-size:11px; font-weight:700; color:#ffb84d;">(23 DISTRICTS)</span>
+              </div>
+              <div id="punjabDistrictMap"></div>
+            </div>
+          </div>
+
+          <!-- District Leaderboard -->
+          <div class="dash-chart-card" style="margin-bottom:0;">
+            <div class="dash-chart-title">🏆 District Student Leaderboard <span style="font-size:11.5px; font-weight:400; color:rgba(255,255,255,0.55);">(Click any district to classify its students)</span></div>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                <thead>
+                  <tr style="background:rgba(255,255,255,0.08); border-bottom:2px solid rgba(244,121,32,0.45);">
+                    <th style="padding:11px 14px; text-align:center; width:48px; color:rgba(255,255,255,0.6); font-size:11px;">#</th>
+                    <th style="padding:11px 14px; text-align:left; color:rgba(255,255,255,0.7); font-size:11px; text-transform:uppercase;">District</th>
+                    <th style="padding:11px 14px; text-align:right; color:rgba(255,255,255,0.7); font-size:11px; text-transform:uppercase;">Students</th>
+                    <th style="padding:11px 16px; color:rgba(255,255,255,0.7); font-size:11px; text-transform:uppercase;">Share</th>
+                  </tr>
+                </thead>
+                <tbody id="districtLeaderboard"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ 2. STUDENT REGISTRATION FORM PANE ══ -->
+      <div class="tab-pane fade" id="form-pane" role="tabpanel">
+        <div class="form-card">
+          <div style="padding: 20px 26px 0;">
+            <div class="steps-row">
+              <div class="step-item active" id="step1"><div class="step-dot">1</div><span class="step-label">ITI &amp; Trade</span></div>
+              <div class="step-item" id="step2"><div class="step-dot">2</div><span class="step-label">Personal</span></div>
+              <div class="step-item" id="step3"><div class="step-dot">3</div><span class="step-label">Academic &amp; Contact</span></div>
+              <div class="step-item" id="step4"><div class="step-dot">4</div><span class="step-label">Photo &amp; Sign</span></div>
+              <div class="step-item" id="step5"><div class="step-dot">✓</div><span class="step-label">Submit</span></div>
+            </div>
+          </div>
+
+          <div class="form-body">
+            <form id="studentForm" novalidate>
+
+              <!-- SECTION 1: District, ITI & Trade -->
+              <div class="section-block">
+                <div class="section-header">
+                  <div class="step-num">1</div>
+                  <h5>District, ITI Institute &amp; Trade Details</h5>
+                  <span class="info-tag ms-auto">📍 All 23 Punjab Districts</span>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-4">
+                    <label class="form-label">District <span class="req">*</span></label>
+                    <select class="form-select" id="districtSelect" required>
+                      <option value="">— Select District —</option>
+                    </select>
+                    <span class="field-error hidden" id="err-district">Please select your district.</span>
+                  </div>
+                  <div class="col-md-5">
+                    <label class="form-label">ITI Institute Name <span class="req">*</span></label>
+                    <select class="form-select" id="itiSelect" required disabled>
+                      <option value="">— Select District First —</option>
+                    </select>
+                    <span class="field-error hidden" id="err-iti">Please select your ITI institute.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">ITI Type <span class="req">*</span></label>
+                    <select class="form-select" id="itiType" required>
+                      <option value="Govt. ITI">Govt. ITI</option>
+                      <option value="Govt. ITI (Women)">Govt. ITI (Women)</option>
+                      <option value="Private ITI">Private ITI</option>
+                    </select>
+                  </div>
+
+                  <!-- Custom ITI Name (shown if "OTHER" selected) -->
+                  <div class="col-md-8 d-none" id="customItiWrap">
+                    <label class="form-label">Enter Custom ITI Name <span class="req">*</span></label>
+                    <input type="text" class="form-control" id="customItiName" placeholder="e.g. Govt. ITI / Private ITI Full Name">
+                    <span class="field-error hidden" id="err-customIti">Please enter your ITI name.</span>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">ITI Code</label>
+                    <input type="text" class="form-control" id="itiCode" placeholder="Auto-filled or optional">
+                  </div>
+
+                  <div class="col-md-7">
+                    <label class="form-label">Trade / Course <span class="req">*</span></label>
+                    <select class="form-select" id="tradeSelect" required>
+                      <option value="">— Select Trade —</option>
+                    </select>
+                    <span class="field-error hidden" id="err-trade">Please select a trade.</span>
+                  </div>
+                  <div class="col-md-5">
+                    <label class="form-label">Session <span class="req">*</span></label>
+                    <select class="form-select" id="sessionSelect" required>
+                      <option value="">— Select Session —</option>
+                      <option value="2024-25">2024-25</option>
+                      <option value="2024-26">2024-26</option>
+                      <option value="2025-26" selected>2025-26</option>
+                      <option value="2025-27">2025-27</option>
+                      <option value="2026-27">2026-27</option>
+                    </select>
+                    <span class="field-error hidden" id="err-session">Please select session.</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SECTION 2: Student Personal Details -->
+              <div class="section-block">
+                <div class="section-header">
+                  <div class="step-num">2</div>
+                  <h5>Student Basic &amp; Personal Details</h5>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-4">
+                    <label class="form-label">Student Full Name <span class="req">*</span></label>
+                    <input type="text" class="form-control" id="studentName" required placeholder="Full Name (as per 10th DMC)">
+                    <span class="field-error hidden" id="err-name">Enter full name (letters only, min 3 chars).</span>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Father's Name <span class="req">*</span></label>
+                    <input type="text" class="form-control" id="fatherName" required placeholder="Father's Full Name">
+                    <span class="field-error hidden" id="err-father">Enter father's name (min 3 chars).</span>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Mother's Name</label>
+                    <input type="text" class="form-control" id="motherName" placeholder="Mother's Full Name">
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Date of Birth (DD / MM / YYYY) <span class="req">*</span></label>
+                    <div class="row g-1">
+                      <div class="col-4">
+                        <select class="form-select" id="dobDay" required aria-label="Birth Day">
+                          <option value="">DD</option>
+                        </select>
+                      </div>
+                      <div class="col-4">
+                        <select class="form-select" id="dobMonth" required aria-label="Birth Month">
+                          <option value="">MM</option>
+                        </select>
+                      </div>
+                      <div class="col-4">
+                        <select class="form-select" id="dobYear" required aria-label="Birth Year">
+                          <option value="">YYYY</option>
+                        </select>
+                      </div>
+                    </div>
+                    <span class="field-error hidden" id="err-dob">Select valid DD / MM / YYYY.</span>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label">Gender <span class="req">*</span></label>
+                    <select class="form-select" id="gender" required>
+                      <option value="">— Select —</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <span class="field-error hidden" id="err-gender">Select gender.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Social Category <span class="req">*</span></label>
+                    <select class="form-select" id="category" required>
+                      <option value="">— Select Category —</option>
+                      <option value="General">General</option>
+                      <option value="SC">SC</option>
+                      <option value="BC">BC</option>
+                      <option value="OBC">OBC</option>
+                      <option value="ST">ST</option>
+                      <option value="EWS">EWS</option>
+                    </select>
+                    <span class="field-error hidden" id="err-category">Select category.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Aadhaar Number <span class="req">*</span></label>
+                    <input type="text" class="form-control" id="aadhaar" required placeholder="12-digit Aadhaar No." maxlength="12" inputmode="numeric">
+                    <span class="field-error hidden" id="err-aadhaar">Aadhaar is compulsory (12 digits).</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SECTION 3: SIDH PRN, APAAR & Contact -->
+              <div class="section-block">
+                <div class="section-header">
+                  <div class="step-num">3</div>
+                  <h5>SIDH PRN, APAAR &amp; Contact Information</h5>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-3">
+                    <label class="form-label">PRN Number (SIDH Portal)</label>
+                    <input type="text" class="form-control" id="prnNo" placeholder="e.g. PRN25XXXXXXXX">
+                    <span class="field-error hidden" id="err-prn">Enter valid SIDH PRN number.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">APAAR Number (ABC ID)</label>
+                    <input type="text" class="form-control" id="apaarNo" placeholder="12-digit APAAR ID" maxlength="12" inputmode="numeric">
+                    <span class="field-error hidden" id="err-apaar">APAAR must be 12 digits if entered.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Area Type <span class="req">*</span></label>
+                    <select class="form-select" id="areaType" required>
+                      <option value="">— Select Area —</option>
+                      <option value="Rural">Rural</option>
+                      <option value="Urban">Urban</option>
+                    </select>
+                    <span class="field-error hidden" id="err-area">Select area type.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Career Goal <span class="req">*</span></label>
+                    <select class="form-select" id="careerGoal" required>
+                      <option value="">— Select Goal —</option>
+                      <option value="Job Placement">Job Placement</option>
+                      <option value="Apprenticeship">Apprenticeship</option>
+                      <option value="Self-Employment">Self-Employment</option>
+                      <option value="Higher Studies">Higher Studies</option>
+                    </select>
+                    <span class="field-error hidden" id="err-career">Select goal.</span>
+                  </div>
+
+                  <div class="col-md-4">
+                    <label class="form-label">Mobile Number <span class="req">*</span></label>
+                    <input type="tel" class="form-control" id="mobile" required placeholder="10-digit mobile number" maxlength="10" inputmode="numeric">
+                    <span class="field-error hidden" id="err-mobile">Enter valid 10-digit mobile (6-9 start).</span>
+                  </div>
+                  <div class="col-md-5">
+                    <label class="form-label">Email Address</label>
+                    <input type="email" class="form-control" id="email" placeholder="student@example.com">
+                    <span class="field-error hidden" id="err-email">Enter a valid email address.</span>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">PIN Code</label>
+                    <input type="text" class="form-control" id="pinCode" maxlength="6" placeholder="6-digit PIN" inputmode="numeric">
+                  </div>
+                  <div class="col-12">
+                    <label class="form-label">Full Residential Address <span class="req">*</span></label>
+                    <textarea class="form-control" id="address" rows="2" required placeholder="House/Ward No., Village/Mohalla, Tehsil, District, Punjab"></textarea>
+                    <span class="field-error hidden" id="err-address">Please enter residential address (min 8 chars).</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SECTION 4: Photo & Signature -->
+              <div class="section-block">
+                <div class="section-header">
+                  <div class="step-num">4</div>
+                  <h5>Student Photo &amp; Digital Signature <span style="font-size:10.5px; font-weight:500; opacity:0.85;">(Optional for quick entry)</span></h5>
+                </div>
+                <div class="row g-4">
+                  <div class="col-md-6">
+                    <label class="form-label">Passport Photo <span class="info-tag">Max 2MB · JPG/PNG</span></label>
+                    <div class="photo-upload-zone" id="photoZone">
+                      <input type="file" id="photoInput" accept="image/*">
+                      <div class="photo-upload-icon">🖼️</div>
+                      <p><strong>Click to upload</strong> or drag &amp; drop</p>
+                      <div class="upload-name" id="uploadName"></div>
+                      <img class="photo-preview-img" id="photoPreview" alt="Preview">
+                    </div>
+                  </div>
+                  <div class="col-md-6">
+                    <label class="form-label">Student Signature <span class="info-tag">Draw with mouse/touch</span></label>
+                    <div class="sig-wrapper" id="sigWrapper">
+                      <canvas id="canvas-sig" width="460" height="120"></canvas>
+                      <div class="sig-footer">
+                        <small>✏️ Sign in the box above</small>
+                        <button type="button" class="btn-clear-sig" onclick="clearSignature()">🗑 Clear</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SUBMIT -->
+              <div>
+                <div class="validation-banner" id="validationBanner">
+                  <span>🚫</span>
+                  <span id="validationBannerMsg">Please fix the highlighted fields before submitting.</span>
+                </div>
+                <button type="submit" class="btn-submit" id="submitBtn">
+                  🚀 Submit Student Details
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ 3. DATA CLASSIFICATION EXPLORER PANE ══ -->
+      <div class="tab-pane fade" id="classify-pane" role="tabpanel">
+        <div class="classify-card">
+          <div class="classify-header">
+            <div>
+              <h5>📊 Student Data Classification Explorer</h5>
+              <small style="color:rgba(255,255,255,0.75);">Filter, group, cross-tabulate, and export Punjab ITI student data effortlessly</small>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn-excel" onclick="exportClassifiedExcel()">📥 Export Classified Excel</button>
+              <button class="btn-orange" onclick="exportFilteredCsv()">📄 Export CSV</button>
+            </div>
+          </div>
+
+          <!-- Multi-Filter Bar -->
+          <div class="classify-filter-panel">
+            <div class="row g-2">
+              <div class="col-md-3">
+                <input type="text" class="form-control form-control-sm" id="cfSearch" placeholder="🔍 Search name, roll no, mobile, ITI..." oninput="applyClassification()">
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfDistrict" onchange="applyClassification()">
+                  <option value="">All Districts (23)</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <select class="form-select form-select-sm" id="cfTrade" onchange="applyClassification()">
+                  <option value="">All Trades</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfItiType" onchange="applyClassification()">
+                  <option value="">All ITI Types</option>
+                  <option value="Govt. ITI">Govt. ITI</option>
+                  <option value="Govt. ITI (Women)">Govt. ITI (Women)</option>
+                  <option value="Private ITI">Private ITI</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfCategory" onchange="applyClassification()">
+                  <option value="">All Categories</option>
+                  <option value="General">General</option>
+                  <option value="SC">SC</option>
+                  <option value="BC">BC</option>
+                  <option value="OBC">OBC</option>
+                  <option value="ST">ST</option>
+                  <option value="EWS">EWS</option>
+                </select>
+              </div>
+
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfGender" onchange="applyClassification()">
+                  <option value="">All Genders</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfArea" onchange="applyClassification()">
+                  <option value="">Rural &amp; Urban</option>
+                  <option value="Rural">Rural</option>
+                  <option value="Urban">Urban</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfSession" onchange="applyClassification()">
+                  <option value="">All Sessions</option>
+                  <option value="2024-25">2024-25</option>
+                  <option value="2024-26">2024-26</option>
+                  <option value="2025-26">2025-26</option>
+                  <option value="2025-27">2025-27</option>
+                  <option value="2026-27">2026-27</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <select class="form-select form-select-sm" id="cfCareer" onchange="applyClassification()">
+                  <option value="">All Career Goals</option>
+                  <option value="Job Placement">Job Placement</option>
+                  <option value="Apprenticeship">Apprenticeship</option>
+                  <option value="Self-Employment">Self-Employment</option>
+                  <option value="Higher Studies">Higher Studies</option>
+                </select>
+              </div>
+              <div class="col-md-2 d-grid">
+                <button type="button" class="btn-reset-cf" onclick="resetClassificationFilters()">✕ Reset All</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Filtered KPI Ribbon -->
+          <div class="classify-kpi-strip">
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckTotal">0</div><div class="classify-kpi-lbl">Matching Students</div></div>
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckDistricts">0</div><div class="classify-kpi-lbl">Districts</div></div>
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckItis">0</div><div class="classify-kpi-lbl">ITIs</div></div>
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckTrades">0</div><div class="classify-kpi-lbl">Trades</div></div>
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckFemalePct">0%</div><div class="classify-kpi-lbl">Female Share</div></div>
+            <div class="classify-kpi"><div class="classify-kpi-val" id="ckRuralPct">0%</div><div class="classify-kpi-lbl">Rural Share</div></div>
+          </div>
+
+          <!-- View Mode Bar -->
+          <div class="classify-mode-bar">
+            <div class="mode-pills">
+              <button class="mode-pill active" id="modeGroupBtn" onclick="setClassifyMode('group')">📊 Group-By Classification</button>
+              <button class="mode-pill" id="modeMatrixBtn" onclick="setClassifyMode('matrix')">🔢 2D Cross-Tab Matrix</button>
+              <button class="mode-pill" id="modeListBtn" onclick="setClassifyMode('list')">📋 Filtered Student List</button>
+            </div>
+            <div id="classifyShowingText" style="font-size:12.5px; font-weight:600; color:var(--text-muted);">Showing 0 records</div>
+          </div>
+
+          <!-- Classification Views -->
+          <div class="classify-body">
+
+            <!-- VIEW A: GROUP-BY SUMMARY -->
+            <div id="classifyGroupView">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+                <span style="font-size:12.5px; font-weight:700; color:var(--navy);">Classify By:</span>
+                <button class="dim-pill active" data-dim="district" onclick="setGroupDim('district')">📍 District</button>
+                <button class="dim-pill" data-dim="tradeName" onclick="setGroupDim('tradeName')">🛠️ Trade</button>
+                <button class="dim-pill" data-dim="category" onclick="setGroupDim('category')">🏷️ Category</button>
+                <button class="dim-pill" data-dim="gender" onclick="setGroupDim('gender')">⚧ Gender</button>
+                <button class="dim-pill" data-dim="itiType" onclick="setGroupDim('itiType')">🏛️ ITI Type</button>
+                <button class="dim-pill" data-dim="areaType" onclick="setGroupDim('areaType')">🌾 Rural/Urban</button>
+                <button class="dim-pill" data-dim="careerGoal" onclick="setGroupDim('careerGoal')">💼 Career Goal</button>
+                <button class="dim-pill" data-dim="session" onclick="setGroupDim('session')">📅 Session</button>
+                <button class="dim-pill" data-dim="itiName" onclick="setGroupDim('itiName')">🏫 ITI Institute</button>
+              </div>
+
+              <div class="row g-3">
+                <div class="col-lg-7">
+                  <div class="pivot-table-wrap">
+                    <table class="pivot-table">
+                      <thead>
+                        <tr>
+                          <th style="width:44px;">#</th>
+                          <th id="groupDimColHeader">District</th>
+                          <th style="text-align:right;">Students</th>
+                          <th style="text-align:right;">Share %</th>
+                          <th style="width:150px;">Distribution</th>
+                        </tr>
+                      </thead>
+                      <tbody id="groupSummaryBody"></tbody>
+                      <tfoot id="groupSummaryFoot"></tfoot>
+                    </table>
+                  </div>
+                </div>
+                <div class="col-lg-5">
+                  <div style="background:#f8faff; border:1px solid var(--border); border-radius:12px; padding:16px; height:100%; min-height:340px;">
+                    <div style="font-weight:700; font-size:13px; color:var(--navy); margin-bottom:10px;" id="groupChartTitle">Classification Chart</div>
+                    <div style="position:relative; height:320px;">
+                      <canvas id="classifyGroupChart"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- VIEW B: 2D CROSS-TAB MATRIX -->
+            <div id="classifyMatrixView" class="d-none">
+              <div class="row g-2 align-items-end mb-3">
+                <div class="col-md-4">
+                  <label class="form-label">Row Dimension</label>
+                  <select class="form-select form-select-sm" id="matrixRowDim" onchange="renderMatrixView()">
+                    <option value="district" selected>District</option>
+                    <option value="tradeName">Trade</option>
+                    <option value="itiType">ITI Type</option>
+                    <option value="category">Social Category</option>
+                    <option value="careerGoal">Career Goal</option>
+                  </select>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label">Column Dimension</label>
+                  <select class="form-select form-select-sm" id="matrixColDim" onchange="renderMatrixView()">
+                    <option value="category" selected>Social Category</option>
+                    <option value="gender">Gender</option>
+                    <option value="areaType">Area (Rural / Urban)</option>
+                    <option value="itiType">ITI Type</option>
+                    <option value="careerGoal">Career Goal</option>
+                    <option value="tradeCode">Trade Code</option>
+                  </select>
+                </div>
+                <div class="col-md-4 text-md-end">
+                  <button class="btn-excel" onclick="exportMatrixExcel()">📊 Export Matrix to Excel</button>
+                </div>
+              </div>
+
+              <div class="pivot-table-wrap">
+                <table class="pivot-table" id="matrixTable">
+                  <thead id="matrixHead"></thead>
+                  <tbody id="matrixBody"></tbody>
+                  <tfoot id="matrixFoot"></tfoot>
+                </table>
+              </div>
+            </div>
+
+            <!-- VIEW C: FILTERED STUDENT LIST -->
+            <div id="classifyListView" class="d-none">
+              <div class="pivot-table-wrap">
+                <table class="pivot-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>ID</th>
+                      <th>Student Name</th>
+                      <th>District</th>
+                      <th>ITI Name</th>
+                      <th>Trade</th>
+                      <th>Cat / Gender</th>
+                      <th>PRN / APAAR</th>
+                      <th>Mobile</th>
+                      <th style="text-align:center;">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="classifyListBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ 4. ADMIN RECORDS PANE ══ -->
+      <div class="tab-pane fade" id="admin-pane" role="tabpanel">
+        <div class="admin-card">
+          <div class="admin-header">
+            <h5>🛡️ Admin Dashboard <span style="font-size:12px; font-weight:400; color:rgba(255,255,255,0.65);">— All Student Submissions</span></h5>
+            <div class="admin-controls">
+              <select class="form-select form-select-sm" id="adminDistrictFilter" onchange="renderAdminTable()">
+                <option value="ALL">All Districts</option>
+              </select>
+              <select class="form-select form-select-sm" id="adminTradeFilter" onchange="renderAdminTable()">
+                <option value="ALL">All Trades</option>
+              </select>
+              <button class="btn-orange" data-bs-toggle="modal" data-bs-target="#importModal">⬆ Import CSV/JSON</button>
+              <button class="btn-excel" onclick="exportAllWorkbookExcel()">📊 Export Full Excel</button>
+              <button class="btn-logout" onclick="logoutAdmin()">↩ Logout</button>
+            </div>
+          </div>
+
+          <div class="admin-table-wrap">
+            <table class="admin-table">
+              <thead>
+                <tr>
+                  <th style="text-align:center; width:45px;">#</th>
+                  <th>Submission ID</th>
+                  <th>Student Name</th>
+                  <th>District</th>
+                  <th>ITI Name</th>
+                  <th>Trade</th>
+                  <th>Aadhaar / PRN</th>
+                  <th>Mobile</th>
+                  <th style="text-align:center;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ 5. ITI DIRECTORY STATUS PANE ══ -->
+      <div class="tab-pane fade" id="itis-pane" role="tabpanel">
+        <div class="schools-dash-card">
+          <div class="schools-dash-header">
+            <h5>🏛️ Punjab ITI Directory &amp; Registration Coverage</h5>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button class="btn-excel" onclick="exportItiDirectoryExcel()">📊 Download ITI Excel</button>
+              <button class="btn-logout" onclick="logoutAdmin()">↩ Logout</button>
+            </div>
+          </div>
+
+          <div class="schools-kpi-strip">
+            <div class="schools-kpi-card"><div class="schools-kpi-icon">🏛️</div><div><div class="schools-kpi-num" id="itiKpiTotal">0</div><div class="schools-kpi-label">Listed Punjab ITIs</div></div></div>
+            <div class="schools-kpi-card"><div class="schools-kpi-icon">✅</div><div><div class="schools-kpi-num" id="itiKpiActive" style="color:#86efac;">0</div><div class="schools-kpi-label">ITIs With Students</div></div></div>
+            <div class="schools-kpi-card"><div class="schools-kpi-icon">🎓</div><div><div class="schools-kpi-num" id="itiKpiStudents" style="color:#fdba74;">0</div><div class="schools-kpi-label">Total Enrolled Records</div></div></div>
+          </div>
+
+          <div class="schools-controls-bar">
+            <input type="text" class="schools-search-input" id="itiSearch" placeholder="🔍 Search ITI name, district, or code..." oninput="filterItiDirectory()">
+            <select class="schools-filter-select" id="itiDistrictFilter" onchange="filterItiDirectory()">
+              <option value="">All Districts</option>
+            </select>
+            <select class="schools-filter-select" id="itiTypeFilter" onchange="filterItiDirectory()">
+              <option value="">All ITI Types</option>
+              <option value="Govt. ITI">Govt. ITI</option>
+              <option value="Govt. ITI (Women)">Govt. ITI (Women)</option>
+              <option value="Private ITI">Private ITI</option>
+            </select>
+          </div>
+
+          <div class="schools-table-wrap">
+            <table class="schools-table">
+              <thead>
+                <tr>
+                  <th style="width:48px;">#</th>
+                  <th>ITI Name</th>
+                  <th>District</th>
+                  <th>ITI Code</th>
+                  <th>Type</th>
+                  <th>Students</th>
+                  <th>Active Trades</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="itiDirectoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ 6. ADMIN SETTINGS PANE ══ -->
+      <div class="tab-pane fade" id="settings-pane" role="tabpanel">
+        <div class="admin-card">
+          <div class="admin-header">
+            <h5>⚙️ Admin Account, Security &amp; Deployment Settings</h5>
+            <button class="btn-logout" onclick="logoutAdmin()">↩ Logout</button>
+          </div>
+          <div class="p-4">
+            <div class="row g-4">
+              <div class="col-md-6">
+                <div class="p-3 border rounded-3 bg-light h-100">
+                  <h6 class="fw-bold text-primary mb-2">🔐 Update Admin Login &amp; Password</h6>
+                  <p class="small text-muted mb-3">Change your Admin Login ID and Password for full portal control.</p>
+                  <form id="adminCredsForm">
+                    <div class="mb-2">
+                      <label class="form-label">New Admin Login ID *</label>
+                      <input type="text" class="form-control form-control-sm" id="newAdminUser" required minlength="3" placeholder="e.g. punjab_admin">
+                    </div>
+                    <div class="mb-2">
+                      <label class="form-label">New Password (min 6 chars) *</label>
+                      <input type="password" class="form-control form-control-sm" id="newAdminPass" required minlength="6" placeholder="Enter strong password">
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label">Confirm Password *</label>
+                      <input type="password" class="form-control form-control-sm" id="confirmAdminPass" required minlength="6" placeholder="Re-enter password">
+                    </div>
+                    <button type="submit" class="btn-excel">💾 Save New Login &amp; Password</button>
+                    <div id="adminCredsMsg" class="small fw-semibold mt-2"></div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="col-md-6">
+                <div class="p-3 border rounded-3 bg-light h-100">
+                  <h6 class="fw-bold text-primary mb-2">🌐 Shared Cloud API (For GitHub Pages)</h6>
+                  <p class="small text-muted mb-2">When hosted as a static site on GitHub Pages, paste your deployed Google Apps Script Web App URL (from <code>google_apps_script.gs</code>) or Render backend URL so all public registrations sync to one database.</p>
+                  <div class="mb-2">
+                    <label class="form-label">Cloud Backend URL</label>
+                    <input type="url" class="form-control form-control-sm" id="cloudApiUrlInput" placeholder="https://script.google.com/macros/s/.../exec">
+                  </div>
+                  <div class="d-flex gap-2 flex-wrap mb-3">
+                    <button type="button" class="btn-orange" onclick="saveCloudApiUrl()">🔗 Save Cloud URL</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="clearCloudApiUrl()">Clear URL</button>
+                  </div>
+                  <hr>
+                  <h6 class="fw-bold text-primary mb-2">🗄️ Database Backup &amp; Controls</h6>
+                  <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" class="btn-view" onclick="exportAllJsonBackup()">⬇ Download JSON Backup</button>
+                    <button type="button" class="btn-del" onclick="adminClearAllRecords()">🗑 Clear All Student Records</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- ══════════════════════════════════════════
+       A4 PDF TEMPLATE (offscreen for html2canvas)
+  ══════════════════════════════════════════ -->
+  <div id="pdfWrapper" style="position:fixed;left:-10000px;top:0;z-index:-1;pointer-events:none;">
+    <div id="pdfTemplate" style="width:794px;height:1122px;overflow:hidden;background:#fff;color:#18233f;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;">
+      <div style="height:8px;background:linear-gradient(90deg,#172d6b 0%,#f47920 55%,#2d8c3e 100%);"></div>
+      <div style="padding:14px 24px;border-bottom:2px solid #172d6b;background:#f5f8fd;display:flex;align-items:center;gap:14px;">
+        <img src="assets/punjab-iti-emblem.svg" alt="Punjab ITI" style="width:68px;height:68px;">
+        <div style="flex:1;text-align:center;">
+          <div style="font-size:15px;font-weight:800;color:#172d6b;">Department of Technical Education &amp; Industrial Training, Punjab</div>
+          <div style="font-size:9px;color:#56627a;margin-top:2px;letter-spacing:0.6px;text-transform:uppercase;">Punjab ITI Student Information &amp; Classification Portal</div>
+          <div style="margin:7px auto 3px;display:inline-block;background:#172d6b;color:#fff;padding:4px 18px;border-radius:3px;font-size:10.5px;font-weight:800;letter-spacing:1.4px;">STUDENT REGISTRATION SLIP</div>
+        </div>
+        <img src="assets/skill-emblem.svg" alt="Skill Emblem" style="width:68px;height:68px;">
+      </div>
+
+      <div style="margin:12px 24px 0;border:1px solid #cfd8e8;display:grid;grid-template-columns:1fr 1fr 1fr;">
+        <div style="padding:7px 12px;background:#eef3fb;border-right:1px solid #cfd8e8;">
+          <div style="font-size:8px;color:#6b768c;font-weight:700;">SUBMISSION ID</div>
+          <div id="pdfId" style="font-size:12.5px;color:#172d6b;font-weight:800;"></div>
+        </div>
+        <div style="padding:7px 12px;background:#fff8f1;border-right:1px solid #cfd8e8;">
+          <div style="font-size:8px;color:#6b768c;font-weight:700;">SESSION</div>
+          <div id="pdfSession" style="font-size:12.5px;color:#e26d12;font-weight:800;"></div>
+        </div>
+        <div style="padding:7px 12px;background:#f1faf3;">
+          <div style="font-size:8px;color:#6b768c;font-weight:700;">DISTRICT</div>
+          <div id="pdfDistrict" style="font-size:12.5px;color:#2d8c3e;font-weight:800;"></div>
+        </div>
+      </div>
+
+      <div style="padding:14px 24px;display:flex;flex-direction:column;gap:14px;flex:1;">
+        <div style="display:grid;grid-template-columns:1fr 122px;gap:10px;">
+          <div style="border:1px solid #cbd6e7;">
+            <div style="background:#172d6b;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">01 &nbsp; STUDENT PERSONAL DETAILS</div>
+            <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+              <tr style="background:#f5f8fc;"><td style="width:34%;padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Student Name</td><td id="pdfName" style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:800;color:#172d6b;"></td></tr>
+              <tr><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Father's / Mother's Name</td><td id="pdfParents" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+              <tr style="background:#f5f8fc;"><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">DOB / Gender</td><td id="pdfDobGender" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+              <tr><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Category / Area</td><td id="pdfCatArea" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+            </table>
+          </div>
+          <div style="border:1px solid #cbd6e7;padding:5px;text-align:center;">
+            <div style="height:132px;border:1.5px solid #172d6b;background:#edf2fa;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+              <img id="pdfPhoto" src="" alt="Photo" style="width:100%;height:100%;object-fit:cover;display:none;">
+              <div id="pdfPhotoPlaceholder" style="font-size:8.5px;color:#6b768c;font-weight:700;">STUDENT PHOTO</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="border:1px solid #f0c49e;">
+          <div style="background:#f47920;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">02 &nbsp; ITI &amp; TRADE CLASSIFICATION DETAILS</div>
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+            <tr style="background:#fff9f3;"><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Name</td><td id="pdfItiName" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:800;color:#172d6b;"></td></tr>
+            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Type / Code</td><td id="pdfItiTypeCode" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
+            <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Trade / Course</td><td id="pdfTrade" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;"></td></tr>
+            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">PRN No. (SIDH)</td><td id="pdfPrnNo" style="width:30%;padding:8px 10px;border:1px solid #f1d8c0;"></td><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">APAAR ID</td><td id="pdfApaarNo" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
+            <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Career Goal</td><td id="pdfCareer" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
+          </table>
+        </div>
+
+        <div style="border:1px solid #cbd6e7;">
+          <div style="background:#172d6b;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">03 &nbsp; CONTACT &amp; ADDRESS DETAILS</div>
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+            <tr style="background:#f5f8fc;"><td style="width:20%;padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Mobile</td><td id="pdfMobile" style="width:30%;padding:8px 10px;border:1px solid #d9e1ed;"></td><td style="width:20%;padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Email</td><td id="pdfEmail" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+            <tr><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Aadhaar</td><td id="pdfAadhaar" style="padding:8px 10px;border:1px solid #d9e1ed;"></td><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">PIN Code</td><td id="pdfPin" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+            <tr style="background:#f5f8fc;"><td style="padding:8px 10px;border:1px solid #d9e1ed;font-weight:700;">Address</td><td id="pdfAddress" colspan="3" style="padding:8px 10px;border:1px solid #d9e1ed;"></td></tr>
+          </table>
+        </div>
+
+        <div style="border:1px solid #cbd6e7;flex:1;display:flex;flex-direction:column;">
+          <div style="background:#172d6b;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">04 &nbsp; DECLARATION &amp; STUDENT SIGNATURE</div>
+          <div style="padding:14px 16px;display:flex;gap:18px;align-items:flex-end;flex:1;background:#fafcff;">
+            <div style="flex:1;font-size:11px;line-height:1.65;color:#364157;">
+              <strong>Declaration:</strong> I hereby declare that the student details furnished above are true and accurate for Punjab ITI student classification, apprenticeship, and placement records.
+            </div>
+            <div style="width:200px;text-align:center;">
+              <div style="height:80px;border:1.5px solid #172d6b;background:#fff;display:flex;align-items:center;justify-content:center;">
+                <img id="pdfSig" src="" alt="Signature" style="max-width:194px;max-height:74px;display:none;">
+                <div id="pdfSigPlaceholder" style="font-size:8px;color:#8a95a8;">SIGNATURE NOT CAPTURED</div>
+              </div>
+              <div style="font-size:8.5px;font-weight:700;color:#172d6b;margin-top:4px;">Student's Signature</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="background:#172d6b;color:#fff;text-align:center;font-size:8.5px;padding:10px;">
+        <strong>Punjab ITI Student Information &amp; Classification Portal</strong> &bull; System-generated Student Record
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════
+       MODALS (Login, Student View, Bulk Import)
+  ══════════════════════════════════════════ -->
+  <div class="modal fade" id="loginModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">🔐 Admin Login</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="login-modal-body">
+          <form id="loginForm">
+            <div class="mb-3">
+              <label class="form-label">Admin ID</label>
+              <input type="text" class="form-control" id="adminId" required placeholder="Enter admin ID">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Password</label>
+              <input type="password" class="form-control" id="adminPass" required placeholder="••••••••">
+            </div>
+            <button type="submit" class="btn-login">Login to Admin</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="studentDetailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">🎓 Student Profile Details</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" id="studentDetailBody"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn-orange" id="modalEditStudentBtn">✏️ Edit Details</button>
+          <button type="button" class="btn-pdf" id="modalDownloadPdfBtn">📄 Download PDF Slip</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Student Modal -->
+  <div class="modal fade" id="editStudentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">✏️ Update Student Basic Details</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <form id="editStudentForm">
+          <div class="modal-body">
+            <input type="hidden" id="editStudentId">
+            <div class="row g-2">
+              <div class="col-md-4">
+                <label class="form-label">Student Name *</label>
+                <input type="text" class="form-control form-control-sm" id="editName" required>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Father's Name *</label>
+                <input type="text" class="form-control form-control-sm" id="editFatherName" required>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">DOB (DD / MM / YYYY) *</label>
+                <div class="row g-1">
+                  <div class="col-4"><select class="form-select form-select-sm" id="editDobDay" required></select></div>
+                  <div class="col-4"><select class="form-select form-select-sm" id="editDobMonth" required></select></div>
+                  <div class="col-4"><select class="form-select form-select-sm" id="editDobYear" required></select></div>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">District *</label>
+                <select class="form-select form-select-sm" id="editDistrict" required></select>
+              </div>
+              <div class="col-md-8">
+                <label class="form-label">ITI Name *</label>
+                <input type="text" class="form-control form-control-sm" id="editItiName" required>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">Trade *</label>
+                <select class="form-select form-select-sm" id="editTrade" required></select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label">Gender *</label>
+                <select class="form-select form-select-sm" id="editGender" required>
+                  <option value="Female">Female</option>
+                  <option value="Male">Male</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label">Category *</label>
+                <select class="form-select form-select-sm" id="editCategory" required>
+                  <option value="General">General</option>
+                  <option value="SC">SC</option>
+                  <option value="BC">BC</option>
+                  <option value="OBC">OBC</option>
+                  <option value="ST">ST</option>
+                  <option value="EWS">EWS</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Aadhaar Number (12 digits) *</label>
+                <input type="text" class="form-control form-control-sm" id="editAadhaar" maxlength="12" inputmode="numeric" required>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">PRN Number (SIDH Portal)</label>
+                <input type="text" class="form-control form-control-sm" id="editPrnNo">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">APAAR Number (12 digits)</label>
+                <input type="text" class="form-control form-control-sm" id="editApaarNo" maxlength="12" inputmode="numeric">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Area Type *</label>
+                <select class="form-select form-select-sm" id="editArea" required>
+                  <option value="Rural">Rural</option>
+                  <option value="Urban">Urban</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Career Goal *</label>
+                <select class="form-select form-select-sm" id="editCareer" required>
+                  <option value="Job Placement">Job Placement</option>
+                  <option value="Apprenticeship">Apprenticeship</option>
+                  <option value="Self-Employment">Self-Employment</option>
+                  <option value="Higher Studies">Higher Studies</option>
+                </select>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label">Mobile *</label>
+                <input type="text" class="form-control form-control-sm" id="editMobile" maxlength="10" required>
+              </div>
+              <div class="col-12">
+                <label class="form-label">Address *</label>
+                <input type="text" class="form-control form-control-sm" id="editAddress" required>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" class="btn-excel">💾 Save Changes</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="importModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">⬆ Bulk Import Students (CSV / Excel / JSON)</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">Upload an Excel (<code>.xlsx</code>), CSV (<code>.csv</code>), or JSON file containing student rows (columns like <code>name, fatherName, district, itiName, tradeName, gender, category, qualification, areaType, careerGoal, mobile, address</code>).</p>
+          <input type="file" id="bulkImportFile" class="form-control mb-3" accept=".xlsx,.xls,.csv,.json">
+          <div id="importStatusMsg" class="small fw-semibold"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-excel" onclick="handleBulkImport()">Import Records</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════
+       SUCCESS SCREEN
+  ══════════════════════════════════════════ -->
+  <div id="successScreen" class="success-screen" style="display:none;">
+    <div class="success-inner">
+      <div class="success-circle">✓</div>
+      <h2 class="fw-bold mb-2">Student Registered Successfully! 🎉</h2>
+      <p style="color:rgba(255,255,255,0.8); font-size:14px;">
+        Student details have been saved and added to the Punjab ITI Classification Database.
+      </p>
+      <div class="success-id-card">
+        <div style="font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:rgba(255,255,255,0.6);">Submission ID</div>
+        <div class="success-id-value" id="successId">ITI-PB-000000</div>
+      </div>
+      <div class="d-flex gap-2 justify-content-center flex-wrap">
+        <button class="cta-primary" id="successPdfBtn" style="padding:11px 22px; font-size:14px;">📄 Download PDF Slip</button>
+        <button class="cta-secondary" onclick="closeSuccessAndClassify()" style="padding:11px 22px; font-size:14px;">📊 View Classification</button>
+        <button class="cta-secondary" onclick="resetAndRegisterAgain()" style="padding:11px 22px; font-size:14px;">➕ Register Another</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="confetti-container" id="confettiContainer"></div>
+
+  <footer style="text-align:center; padding:16px; font-size:13px; color:#555; background:#fff; border-top:1px solid #d6ddef; margin-top:auto;">
+    <strong>Punjab ITI Student Information &amp; Classification Portal</strong> &bull; All 23 Districts of Punjab &bull; Built for Easy Student Data Classification
+  </footer>
+
+  <!-- Scripts -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="data/punjab_itis.js" defer></script>
+  <script src="script.js" defer></script>
+</body>
+
+</html>
