@@ -131,6 +131,22 @@ def init_db():
         if conn.execute("SELECT COUNT(*) FROM iti_colleges").fetchone()[0] == 0:
             seed_default_itis(conn)
 
+        # Portal highlights / gallery photos table
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS portal_highlights (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                itiName TEXT DEFAULT '',
+                district TEXT DEFAULT '',
+                caption TEXT DEFAULT '',
+                imageBase64 TEXT NOT NULL,
+                createdAt TEXT NOT NULL
+            )
+            """
+        )
+
         conn.commit()
         cur = conn.execute("SELECT COUNT(*) FROM students")
         count = cur.fetchone()[0]
@@ -252,6 +268,13 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 cnt = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
             return self._send_json({"status": "ok", "count": cnt})
 
+        if parsed.path == "/api/highlights":
+            with get_conn() as conn:
+                rows = conn.execute(
+                    "SELECT id, title, category, itiName, district, caption, imageBase64, createdAt FROM portal_highlights ORDER BY createdAt DESC, rowid DESC"
+                ).fetchall()
+            return self._send_json([dict(r) for r in rows])
+
         if parsed.path == "/api/itis":
             with get_conn() as conn:
                 rows = conn.execute(
@@ -316,6 +339,38 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 )
                 conn.commit()
             return self._send_json({"status": "success", "username": new_user})
+
+        if parsed.path == "/api/highlights":
+            if not self._is_admin():
+                return self._send_json({"status": "error", "message": "Admin login required"}, 401)
+            items = body.get("items") if isinstance(body, dict) and "items" in body else [body]
+            if not isinstance(items, list) or not items:
+                return self._send_json({"status": "error", "message": "Provide at least one photo item"}, 400)
+            now = datetime.now(timezone.utc).isoformat()
+            added = 0
+            with get_conn() as conn:
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    img = str(it.get("imageBase64", "")).strip()
+                    if not img:
+                        continue
+                    hid = "HL-" + "".join(random.choices(string.ascii_uppercase + string.digits, k=8))
+                    title = str(it.get("title", "")).strip() or "Campus Highlight"
+                    category = str(it.get("category", "Group Photo")).strip() or "Group Photo"
+                    iti_name = str(it.get("itiName", "")).strip()
+                    district = str(it.get("district", "")).strip().upper()
+                    caption = str(it.get("caption", "")).strip()
+                    conn.execute(
+                        "INSERT INTO portal_highlights (id, title, category, itiName, district, caption, imageBase64, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (hid, title, category, iti_name, district, caption, img, now),
+                    )
+                    added += 1
+                conn.commit()
+                rows = conn.execute(
+                    "SELECT id, title, category, itiName, district, caption, imageBase64, createdAt FROM portal_highlights ORDER BY createdAt DESC, rowid DESC"
+                ).fetchall()
+            return self._send_json({"status": "success", "added": added, "highlights": [dict(r) for r in rows]})
 
         if parsed.path == "/api/itis":
             if not self._is_admin():
@@ -521,6 +576,14 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if not self._is_admin():
             return self._send_json({"status": "error", "message": "Admin login required"}, 401)
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/highlights/"):
+            hid = parsed.path.split("/api/highlights/", 1)[1].strip("/")
+            with get_conn() as conn:
+                cur = conn.execute("DELETE FROM portal_highlights WHERE id = ?", (hid,))
+                conn.commit()
+                if cur.rowcount == 0:
+                    return self._send_json({"status": "error", "message": "Highlight not found"}, 404)
+            return self._send_json({"status": "success", "deleted": hid})
         if parsed.path.startswith("/api/itis/"):
             cid = parsed.path.split("/api/itis/", 1)[1].strip("/")
             with get_conn() as conn:

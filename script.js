@@ -6,6 +6,7 @@
 
 const LOCAL_STORAGE_KEY = 'punjab_iti_students_v1';
 const ITI_COLLEGES_STORAGE_KEY = 'punjab_iti_custom_colleges_v1';
+const HIGHLIGHTS_STORAGE_KEY = 'punjab_iti_highlights_v1';
 const CLOUD_API_STORAGE_KEY = 'punjab_iti_cloud_url';
 const STATIC_ADMIN_KEY = 'punjab_iti_admin_creds';
 const DEFAULT_CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwXDfLEeaUXYZ8wHVhmCNE6aMfjTK8_SKVCNHV5EdVT8JyP9eCAZ74fyclChBFL4cLA/exec';
@@ -14,6 +15,8 @@ const DEFAULT_ADMIN_SHA256 = '6e8f6e82ffed0505a478332af46a4def51713c2f4b0699fb0d
 
 let allStudents = [];
 let filteredStudents = [];
+let allHighlights = [];
+let currentHighlightFilter = 'ALL';
 let currentGroupDim = 'district';
 let currentClassifyMode = 'group';
 let lastCreatedStudent = null;
@@ -313,6 +316,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (adminToken) {
     unlockAdminTabs(false);
   }
+  await loadHighlights();
   await loadDashboard(true);
 });
 
@@ -398,6 +402,7 @@ function refreshFormDistrictAndItiOptions() {
   }
   if (prevDist) dSel.value = prevDist;
   populateItiSelectForDistrict(dSel.value);
+  populateHighlightItiSelect();
   const heroItis = document.getElementById('heroStatItis');
   if (heroItis) heroItis.textContent = activeList.length;
 }
@@ -1484,6 +1489,8 @@ function loadAdminSettingsView() {
   const cloudEl = document.getElementById('cloudApiUrlInput');
   if (cloudEl) cloudEl.value = localStorage.getItem(CLOUD_API_STORAGE_KEY) || '';
   renderSettingsItiTable();
+  populateHighlightItiSelect();
+  renderAdminHighlightsGrid();
 }
 
 function setItiSettingsMsg(text, isError = false) {
@@ -1688,6 +1695,256 @@ function downloadSampleItiCsv() {
   a.href = URL.createObjectURL(blob);
   a.download = 'Sample_Punjab_ITI_Colleges.csv';
   a.click();
+}
+
+// ── PORTAL HIGHLIGHTS & PHOTO GALLERY ───────────────────────────
+function populateHighlightItiSelect() {
+  const sel = document.getElementById('highlightItiName');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">— General / All ITIs —</option>';
+  getActiveItiList().forEach(i => {
+    sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-district="${escapeHtml(i.district)}">${escapeHtml(i.itiName)} (${escapeHtml(i.district)})</option>`);
+  });
+  if (prev) sel.value = prev;
+}
+
+async function loadHighlights() {
+  const base = getApiBase();
+  if (!base.includes('script.google.com') && isLocalServer()) {
+    try {
+      const res = await fetch(`${base}/api/highlights`);
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          allHighlights = rows;
+          try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(rows)); } catch (e) {}
+          renderHomeHighlights(currentHighlightFilter);
+          renderAdminHighlightsGrid();
+          return allHighlights;
+        }
+      }
+    } catch (e) { /* fall back to localStorage */ }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(HIGHLIGHTS_STORAGE_KEY) || '[]');
+    allHighlights = Array.isArray(saved) ? saved : [];
+  } catch (e) {
+    allHighlights = [];
+  }
+  renderHomeHighlights(currentHighlightFilter);
+  renderAdminHighlightsGrid();
+  return allHighlights;
+}
+
+function filterHighlights(category, btnEl) {
+  currentHighlightFilter = category || 'ALL';
+  if (btnEl) {
+    document.querySelectorAll('#highlightFilterBar .highlight-pill').forEach(b => b.classList.remove('active'));
+    btnEl.classList.add('active');
+  }
+  renderHomeHighlights(currentHighlightFilter);
+}
+
+function renderHomeHighlights(category = 'ALL') {
+  const grid = document.getElementById('highlightsGrid');
+  if (!grid) return;
+  const rows = category === 'ALL' ? allHighlights : allHighlights.filter(h => h.category === category);
+  if (!rows.length) {
+    grid.innerHTML = `
+      <div class="highlight-empty">
+        <div style="font-size:34px; margin-bottom:8px;">📸</div>
+        <div class="fw-bold text-dark mb-1">${category === 'ALL' ? 'No Portal Highlights Uploaded Yet' : `No "${escapeHtml(category)}" Photos Yet`}</div>
+        <div class="small">Admins can upload Group Photos, Classroom Photos, Labs, and Event Highlights inside <strong>Admin Settings</strong>.</div>
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = rows.map(h => `
+    <div class="highlight-card" onclick="openHighlightLightbox('${escapeHtml(h.id)}')">
+      <div class="highlight-img-wrap">
+        <img src="${escapeHtml(h.imageBase64)}" alt="${escapeHtml(h.title)}" loading="lazy">
+        <span class="highlight-cat-badge">${escapeHtml(h.category || 'Highlight')}</span>
+      </div>
+      <div class="highlight-card-body">
+        <div class="highlight-card-title">${escapeHtml(h.title)}</div>
+        ${(h.itiName || h.district) ? `<div class="highlight-card-meta">🏛️ ${escapeHtml(h.itiName || h.district)}${h.itiName && h.district ? ` · ${escapeHtml(h.district)}` : ''}</div>` : ''}
+        ${h.caption ? `<p class="highlight-card-caption">${escapeHtml(h.caption)}</p>` : ''}
+      </div>
+    </div>`).join('');
+}
+
+function openHighlightLightbox(id) {
+  const h = allHighlights.find(x => String(x.id) === String(id));
+  if (!h) return;
+  document.getElementById('lightboxCategory').textContent = h.category || 'Highlight';
+  document.getElementById('lightboxTitle').textContent = h.title || 'Campus Highlight';
+  document.getElementById('lightboxImage').src = h.imageBase64;
+  document.getElementById('lightboxIti').textContent = h.itiName ? `🏛️ ${h.itiName}${h.district ? ` (${h.district})` : ''}` : (h.district || 'Punjab ITI Portal');
+  document.getElementById('lightboxCaption').textContent = h.caption || '';
+  new bootstrap.Modal(document.getElementById('highlightLightboxModal')).show();
+}
+
+function setHighlightSettingsMsg(text, isError = false) {
+  const el = document.getElementById('highlightSettingsMsg');
+  if (!el) return;
+  el.className = `small fw-semibold mb-2 ${isError ? 'text-danger' : 'text-success'}`;
+  el.textContent = text;
+}
+
+function compressHighlightFile(file, maxDim = 960, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read ' + file.name));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image: ' + file.name));
+      img.onload = () => resolve(compressImageSourceToDataUrl(img, maxDim, quality) || reader.result);
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleUploadHighlights() {
+  const cat = document.getElementById('highlightCategory')?.value || 'Group Photo';
+  const itiSel = document.getElementById('highlightItiName');
+  const itiName = itiSel?.value || '';
+  const district = itiSel?.selectedOptions[0]?.dataset?.district || '';
+  const baseTitle = (document.getElementById('highlightTitle')?.value || '').trim();
+  const caption = (document.getElementById('highlightCaption')?.value || '').trim();
+  const files = Array.from(document.getElementById('highlightPhotoInput')?.files || []);
+
+  if (!files.length) return setHighlightSettingsMsg('❌ Please choose one or more photos first.', true);
+  const btn = document.getElementById('uploadHighlightBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Optimizing & Publishing...'; }
+
+  try {
+    const items = [];
+    for (let idx = 0; idx < files.length; idx++) {
+      const file = files[idx];
+      if (!file.type.startsWith('image/')) continue;
+      const imageBase64 = await compressHighlightFile(file);
+      const title = baseTitle
+        ? (files.length > 1 ? `${baseTitle} (${idx + 1})` : baseTitle)
+        : (file.name.replace(/\.[^.]+$/, '') || cat);
+      items.push({ title, category: cat, itiName, district, caption, imageBase64 });
+    }
+    if (!items.length) throw new Error('No valid image files selected.');
+
+    const base = getApiBase();
+    if (!base.includes('script.google.com') && isLocalServer()) {
+      const res = await fetch(`${base}/api/highlights`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items })
+      });
+      const json = await res.json();
+      if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Upload failed');
+      allHighlights = json.highlights;
+    } else {
+      const now = new Date().toISOString();
+      const created = items.map(it => ({
+        id: 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase(),
+        ...it,
+        createdAt: now
+      }));
+      allHighlights = [...created, ...allHighlights];
+    }
+    try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
+
+    document.getElementById('highlightPhotoInput').value = '';
+    document.getElementById('highlightTitle').value = '';
+    document.getElementById('highlightCaption').value = '';
+    renderHomeHighlights(currentHighlightFilter);
+    renderAdminHighlightsGrid();
+    setHighlightSettingsMsg(`✅ Published ${items.length} photo(s) to Portal Highlights!`);
+  } catch (err) {
+    setHighlightSettingsMsg('❌ ' + err.message, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '📸 Publish to Highlights'; }
+  }
+}
+
+function renderAdminHighlightsGrid() {
+  const grid = document.getElementById('adminHighlightsGrid');
+  if (!grid) return;
+  if (!allHighlights.length) {
+    grid.innerHTML = '<div class="col-12 small text-muted text-center py-3 bg-white border rounded-3">No highlights published yet. Upload Group Photos, Classroom Photos, or Campus Photos above.</div>';
+    return;
+  }
+  grid.innerHTML = allHighlights.map(h => `
+    <div class="col-sm-6 col-md-4 col-lg-3">
+      <div class="card h-100 shadow-sm border">
+        <img src="${escapeHtml(h.imageBase64)}" class="card-img-top" alt="${escapeHtml(h.title)}" style="height:135px; object-fit:cover; cursor:pointer;" onclick="openHighlightLightbox('${escapeHtml(h.id)}')">
+        <div class="card-body p-2 d-flex flex-column">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="badge bg-primary-subtle text-primary">${escapeHtml(h.category || 'Photo')}</span>
+            <button type="button" class="btn-del" style="padding:2px 7px;" onclick="handleDeleteHighlight('${escapeHtml(h.id)}')">🗑</button>
+          </div>
+          <div class="fw-bold small text-dark text-truncate" title="${escapeHtml(h.title)}">${escapeHtml(h.title)}</div>
+          ${h.itiName ? `<div class="text-muted text-truncate" style="font-size:11px;">${escapeHtml(h.itiName)}</div>` : ''}
+        </div>
+      </div>
+    </div>`).join('');
+}
+
+async function handleDeleteHighlight(id) {
+  if (!confirm('Remove this photo from Portal Highlights?')) return;
+  try {
+    const base = getApiBase();
+    if (!base.includes('script.google.com') && isLocalServer()) {
+      const res = await fetch(`${base}/api/highlights/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
+      if (!res.ok) throw new Error('Delete failed');
+    }
+    allHighlights = allHighlights.filter(h => String(h.id) !== String(id));
+    try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
+    renderHomeHighlights(currentHighlightFilter);
+    renderAdminHighlightsGrid();
+    setHighlightSettingsMsg('✅ Highlight photo removed.');
+  } catch (err) {
+    setHighlightSettingsMsg('❌ ' + err.message, true);
+  }
+}
+
+function exportHighlightsJson() {
+  const blob = new Blob([JSON.stringify(allHighlights, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `Punjab_ITI_Highlights_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+}
+
+async function importHighlightsJson(evt) {
+  const file = evt.target?.files?.[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed) || !parsed.length) throw new Error('Invalid or empty JSON file.');
+    const valid = parsed.filter(x => x && x.imageBase64);
+    if (!valid.length) throw new Error('No highlight photos found in JSON.');
+    const base = getApiBase();
+    if (!base.includes('script.google.com') && isLocalServer()) {
+      const res = await fetch(`${base}/api/highlights`, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ items: valid })
+      });
+      const json = await res.json();
+      if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Import failed');
+      allHighlights = json.highlights;
+    } else {
+      allHighlights = [...valid, ...allHighlights];
+    }
+    try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
+    renderHomeHighlights(currentHighlightFilter);
+    renderAdminHighlightsGrid();
+    setHighlightSettingsMsg(`✅ Imported ${valid.length} highlight photo(s)!`);
+  } catch (err) {
+    setHighlightSettingsMsg('❌ ' + err.message, true);
+  } finally {
+    evt.target.value = '';
+  }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
