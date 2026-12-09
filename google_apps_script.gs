@@ -21,16 +21,6 @@ const DRIVE_ROOT_FOLDER = 'Punjab ITI Portal Photos';
 const DRIVE_STUDENT_FOLDER = 'Student Profiles';
 const DRIVE_HIGHLIGHT_FOLDER = 'Portal Highlights';
 
-/** Run this function once in the Apps Script Editor to authorize Google Drive access. */
-function authorizeDrive() {
-  getOrCreateDriveSubfolder(DRIVE_STUDENT_FOLDER);
-  getOrCreateDriveSubfolder(DRIVE_HIGHLIGHT_FOLDER);
-  getOrCreateSheet(SHEET_NAME, HEADERS);
-  getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
-  getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
-  Logger.log('Authorized Sheets & Google Drive successfully!');
-}
-
 const HEADERS = [
   'id', 'timestamp', 'state', 'district', 'itiCode', 'itiName', 'itiType',
   'tradeCode', 'tradeName', 'tradeSector', 'session', 'name', 'fatherName',
@@ -57,7 +47,20 @@ const DEFAULT_ITIS = [
   ['8', 'SBS NAGAR', 'Govt. ITI (W) SBS Nagar', 'Govt. ITI (Women)']
 ];
 
+/** Run this function once in the Apps Script Editor to authorize Google Drive access. */
+function authorizeDrive() {
+  getOrCreateDriveSubfolder(DRIVE_STUDENT_FOLDER);
+  getOrCreateDriveSubfolder(DRIVE_HIGHLIGHT_FOLDER);
+  getOrCreateSheet(SHEET_NAME, HEADERS);
+  getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+  getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
+  Logger.log('Authorized Sheets & Google Drive successfully!');
+}
+
 function getOrCreateSheet(name, expectedHeaders, seedRows) {
+  if (!name || !Array.isArray(expectedHeaders) || !expectedHeaders.length) {
+    return authorizeDrive();
+  }
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(name);
   if (!sheet) {
