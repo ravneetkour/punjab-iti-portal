@@ -571,7 +571,10 @@
                       <img class="photo-preview-img" id="photoPreview" alt="Profile Preview">
                       <div id="noPhotoLabel" class="small fw-semibold text-muted">No photo selected yet</div>
                       <div class="upload-name" id="uploadName"></div>
-                      <button type="button" class="btn-del mt-2 d-none" id="clearPhotoBtn" onclick="clearProfilePhoto()">🗑 Remove Photo</button>
+                      <div class="d-flex gap-1 justify-content-center flex-wrap mt-2">
+                        <button type="button" class="btn-view d-none" id="editPhotoBtn" onclick="openProfilePhotoEditor()">✏️ Edit Photo</button>
+                        <button type="button" class="btn-del d-none" id="clearPhotoBtn" onclick="clearProfilePhoto()">🗑 Remove</button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1335,6 +1338,20 @@
                 <label class="form-label">Address *</label>
                 <input type="text" class="form-control form-control-sm" id="editAddress" required>
               </div>
+              <div class="col-12">
+                <div class="p-2 border rounded-3 bg-light d-flex align-items-center gap-3 flex-wrap">
+                  <img id="editStudentPhotoPreview" src="" alt="Student Photo" style="width:60px;height:72px;object-fit:cover;border-radius:8px;border:2px solid #1d4ed8;display:none;">
+                  <div id="editStudentNoPhoto" class="small text-muted fw-semibold">No profile photo</div>
+                  <div class="flex-grow-1" style="min-width:200px;">
+                    <label class="form-label mb-1">Update / Replace Profile Photo</label>
+                    <input type="file" class="form-control form-control-sm" id="editStudentPhotoFile" accept="image/*">
+                  </div>
+                  <div class="d-flex gap-2">
+                    <button type="button" class="btn-view d-none" id="editStudentPhotoEditorBtn" onclick="openAdminStudentPhotoEditor()">✏️ Edit Photo</button>
+                    <button type="button" class="btn-del d-none" id="clearEditStudentPhotoBtn" onclick="clearAdminStudentPhoto()">🗑</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
           <div class="modal-footer">
@@ -1386,6 +1403,122 @@
             <div class="text-muted small" id="lightboxCaption"></div>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Highlight Photo Modal -->
+  <div class="modal fade" id="editHighlightModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">✏️ Edit Highlight Photo &amp; Details</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="editHighlightId">
+          <div class="row g-3 align-items-center">
+            <div class="col-md-5 text-center">
+              <img id="editHighlightPreview" src="" alt="Highlight Preview" class="img-fluid rounded border shadow-sm mb-2" style="max-height:220px; width:100%; object-fit:cover;">
+              <div class="d-grid gap-2">
+                <button type="button" class="btn-view" onclick="openHighlightImageEditor()">🎨 Crop / Rotate / Adjust Photo</button>
+                <label class="btn btn-outline-primary btn-sm mb-0" style="cursor:pointer;">
+                  🖼️ Upload Replacement Photo
+                  <input type="file" id="editHighlightPhotoFile" accept="image/*" class="d-none">
+                </label>
+              </div>
+            </div>
+            <div class="col-md-7">
+              <div class="mb-2">
+                <label class="form-label">Photo Category *</label>
+                <select class="form-select form-select-sm" id="editHighlightCategory">
+                  <option value="Group Photo">👥 Group Photo</option>
+                  <option value="Classroom Photo">🏫 Classroom Photo</option>
+                  <option value="Lab / Workshop">💻 Lab / Workshop</option>
+                  <option value="Event & Award">🏆 Event &amp; Award</option>
+                  <option value="Other">🖼️ Other</option>
+                </select>
+              </div>
+              <div class="mb-2">
+                <label class="form-label">ITI College (Optional)</label>
+                <select class="form-select form-select-sm" id="editHighlightItiName">
+                  <option value="">— General / All ITIs —</option>
+                </select>
+              </div>
+              <div class="mb-2">
+                <label class="form-label">Photo Title / Heading *</label>
+                <input type="text" class="form-control form-control-sm" id="editHighlightTitle" required>
+              </div>
+              <div class="mb-0">
+                <label class="form-label">Caption / Details (Optional)</label>
+                <textarea class="form-control form-control-sm" id="editHighlightCaption" rows="2"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-excel" onclick="saveHighlightEdits()">💾 Save Photo Changes</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Universal Photo Editor Modal (Rotate, Flip, Crop/Zoom, Brightness, Contrast) -->
+  <div class="modal fade" id="photoEditorModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content">
+        <div class="login-modal-header d-flex align-items-center justify-content-between">
+          <h5 class="modal-title fs-6 fw-bold mb-0">🎨 Edit Uploaded Photo (Rotate, Crop/Zoom &amp; Adjust)</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3 align-items-center">
+            <div class="col-md-7 text-center">
+              <div class="p-2 bg-dark rounded-3 d-inline-block w-100">
+                <canvas id="photoEditorCanvas" style="max-width:100%; max-height:360px; border-radius:8px; cursor:grab; touch-action:none;"></canvas>
+              </div>
+              <div class="small text-muted mt-1">Tip: Drag the image to reposition crop center, or use sliders &amp; presets.</div>
+            </div>
+            <div class="col-md-5">
+              <div class="mb-2">
+                <label class="form-label mb-1">Rotate &amp; Flip</label>
+                <div class="d-flex gap-2 flex-wrap">
+                  <button type="button" class="btn btn-outline-primary btn-sm" onclick="editorRotate(-90)">↺ Rotate Left</button>
+                  <button type="button" class="btn btn-outline-primary btn-sm" onclick="editorRotate(90)">↻ Rotate Right</button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="editorFlip('h')">⇄ Flip H</button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="editorFlip('v')">⇅ Flip V</button>
+                </div>
+              </div>
+              <div class="mb-2">
+                <label class="form-label mb-1">Crop Aspect Ratio</label>
+                <select class="form-select form-select-sm" id="editorAspectSelect" onchange="editorSetAspect(this.value)">
+                  <option value="orig">Original Aspect</option>
+                  <option value="1:1">1:1 Square</option>
+                  <option value="4:5">4:5 Passport Portrait</option>
+                  <option value="16:9">16:9 Landscape Banner</option>
+                </select>
+              </div>
+              <div class="mb-2">
+                <label class="form-label d-flex justify-content-between mb-0"><span>Zoom</span><span id="editorZoomVal">1.0×</span></label>
+                <input type="range" class="form-range" id="editorZoomRange" min="1" max="2.5" step="0.05" value="1" oninput="editorUpdateControl()">
+              </div>
+              <div class="mb-2">
+                <label class="form-label d-flex justify-content-between mb-0"><span>Brightness</span><span id="editorBrightVal">100%</span></label>
+                <input type="range" class="form-range" id="editorBrightRange" min="70" max="140" step="2" value="100" oninput="editorUpdateControl()">
+              </div>
+              <div class="mb-3">
+                <label class="form-label d-flex justify-content-between mb-0"><span>Contrast</span><span id="editorContrastVal">100%</span></label>
+                <input type="range" class="form-range" id="editorContrastRange" min="75" max="140" step="2" value="100" oninput="editorUpdateControl()">
+              </div>
+              <button type="button" class="btn btn-outline-secondary btn-sm w-100" onclick="resetPhotoEditor()">↺ Reset Edits</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-excel" onclick="applyPhotoEditor()">✅ Apply Edited Photo</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
         </div>
       </div>
     </div>

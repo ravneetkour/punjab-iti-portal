@@ -474,18 +474,28 @@ function setProfilePhoto(dataUrl, label) {
   const nameEl = document.getElementById('uploadName');
   const emptyEl = document.getElementById('noPhotoLabel');
   const clearBtn = document.getElementById('clearPhotoBtn');
+  const editBtn = document.getElementById('editPhotoBtn');
 
   if (capturedPhotoBase64) {
     if (prevEl) { prevEl.src = capturedPhotoBase64; prevEl.style.display = 'block'; }
     if (nameEl) { nameEl.textContent = label || '✅ Profile photo ready'; nameEl.style.display = 'block'; }
     if (emptyEl) emptyEl.classList.add('d-none');
     if (clearBtn) clearBtn.classList.remove('d-none');
+    if (editBtn) editBtn.classList.remove('d-none');
   } else {
     if (prevEl) { prevEl.removeAttribute('src'); prevEl.style.display = 'none'; }
     if (nameEl) { nameEl.textContent = ''; nameEl.style.display = 'none'; }
     if (emptyEl) emptyEl.classList.remove('d-none');
     if (clearBtn) clearBtn.classList.add('d-none');
+    if (editBtn) editBtn.classList.add('d-none');
   }
+}
+
+function openProfilePhotoEditor() {
+  if (!capturedPhotoBase64) return alert('Please upload or capture a photo first.');
+  openPhotoEditor(capturedPhotoBase64, { maxDim: 500, aspect: 'orig' }, editedUrl => {
+    setProfilePhoto(editedUrl, '🎨 Edited profile photo');
+  });
 }
 
 function clearProfilePhoto() {
@@ -1699,14 +1709,16 @@ function downloadSampleItiCsv() {
 
 // ── PORTAL HIGHLIGHTS & PHOTO GALLERY ───────────────────────────
 function populateHighlightItiSelect() {
-  const sel = document.getElementById('highlightItiName');
-  if (!sel) return;
-  const prev = sel.value;
-  sel.innerHTML = '<option value="">— General / All ITIs —</option>';
-  getActiveItiList().forEach(i => {
-    sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-district="${escapeHtml(i.district)}">${escapeHtml(i.itiName)} (${escapeHtml(i.district)})</option>`);
+  ['highlightItiName', 'editHighlightItiName'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">— General / All ITIs —</option>';
+    getActiveItiList().forEach(i => {
+      sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(i.itiName)}" data-district="${escapeHtml(i.district)}">${escapeHtml(i.itiName)} (${escapeHtml(i.district)})</option>`);
+    });
+    if (prev) sel.value = prev;
   });
-  if (prev) sel.value = prev;
 }
 
 async function loadHighlights() {
@@ -1878,9 +1890,12 @@ function renderAdminHighlightsGrid() {
       <div class="card h-100 shadow-sm border">
         <img src="${escapeHtml(h.imageBase64)}" class="card-img-top" alt="${escapeHtml(h.title)}" style="height:135px; object-fit:cover; cursor:pointer;" onclick="openHighlightLightbox('${escapeHtml(h.id)}')">
         <div class="card-body p-2 d-flex flex-column">
-          <div class="d-flex justify-content-between align-items-center mb-1">
+          <div class="d-flex justify-content-between align-items-center mb-1 gap-1">
             <span class="badge bg-primary-subtle text-primary">${escapeHtml(h.category || 'Photo')}</span>
-            <button type="button" class="btn-del" style="padding:2px 7px;" onclick="handleDeleteHighlight('${escapeHtml(h.id)}')">🗑</button>
+            <div class="d-flex gap-1">
+              <button type="button" class="btn-view" style="padding:2px 7px;" onclick="openEditHighlightModal('${escapeHtml(h.id)}')" title="Edit photo & details">✏️</button>
+              <button type="button" class="btn-del" style="padding:2px 7px;" onclick="handleDeleteHighlight('${escapeHtml(h.id)}')" title="Delete">🗑</button>
+            </div>
           </div>
           <div class="fw-bold small text-dark text-truncate" title="${escapeHtml(h.title)}">${escapeHtml(h.title)}</div>
           ${h.itiName ? `<div class="text-muted text-truncate" style="font-size:11px;">${escapeHtml(h.itiName)}</div>` : ''}
@@ -1946,6 +1961,76 @@ async function importHighlightsJson(evt) {
     evt.target.value = '';
   }
 }
+
+let editHighlightDraftPhoto = '';
+
+function openEditHighlightModal(id) {
+  const h = allHighlights.find(x => String(x.id) === String(id));
+  if (!h) return;
+  populateHighlightItiSelect();
+  document.getElementById('editHighlightId').value = h.id;
+  document.getElementById('editHighlightCategory').value = h.category || 'Group Photo';
+  document.getElementById('editHighlightItiName').value = h.itiName || '';
+  document.getElementById('editHighlightTitle').value = h.title || '';
+  document.getElementById('editHighlightCaption').value = h.caption || '';
+  editHighlightDraftPhoto = h.imageBase64 || '';
+  document.getElementById('editHighlightPreview').src = editHighlightDraftPhoto;
+  const fIn = document.getElementById('editHighlightPhotoFile');
+  if (fIn) fIn.value = '';
+  new bootstrap.Modal(document.getElementById('editHighlightModal')).show();
+}
+
+function openHighlightImageEditor() {
+  if (!editHighlightDraftPhoto) return;
+  openPhotoEditor(editHighlightDraftPhoto, { maxDim: 960, aspect: 'orig' }, editedUrl => {
+    editHighlightDraftPhoto = editedUrl;
+    document.getElementById('editHighlightPreview').src = editedUrl;
+  });
+}
+
+async function saveHighlightEdits() {
+  const id = document.getElementById('editHighlightId')?.value;
+  if (!id) return;
+  const category = document.getElementById('editHighlightCategory')?.value || 'Group Photo';
+  const itiSel = document.getElementById('editHighlightItiName');
+  const itiName = itiSel?.value || '';
+  const district = itiSel?.selectedOptions[0]?.dataset?.district || '';
+  const title = (document.getElementById('editHighlightTitle')?.value || '').trim() || 'Campus Highlight';
+  const caption = (document.getElementById('editHighlightCaption')?.value || '').trim();
+  const payload = { category, itiName, district, title, caption, imageBase64: editHighlightDraftPhoto };
+
+  try {
+    const base = getApiBase();
+    if (!base.includes('script.google.com') && isLocalServer()) {
+      const res = await fetch(`${base}/api/highlights/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok || json.status !== 'success') throw new Error(json.message || 'Update failed');
+      allHighlights = allHighlights.map(h => String(h.id) === String(id) ? json.highlight : h);
+    } else {
+      allHighlights = allHighlights.map(h => String(h.id) === String(id) ? { ...h, ...payload } : h);
+    }
+    try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
+    bootstrap.Modal.getInstance(document.getElementById('editHighlightModal'))?.hide();
+    renderHomeHighlights(currentHighlightFilter);
+    renderAdminHighlightsGrid();
+    setHighlightSettingsMsg(`✅ Updated highlight "${title}"!`);
+  } catch (err) {
+    alert('Failed to save photo edits: ' + err.message);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('editHighlightPhotoFile')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    editHighlightDraftPhoto = await compressHighlightFile(file);
+    document.getElementById('editHighlightPreview').src = editHighlightDraftPhoto;
+  });
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('adminCredsForm')?.addEventListener('submit', async e => {
@@ -2202,6 +2287,40 @@ function viewStudentModal(id) {
   new bootstrap.Modal(document.getElementById('studentDetailModal')).show();
 }
 
+let editStudentDraftPhoto = '';
+
+function updateEditStudentPhotoUI(dataUrl) {
+  editStudentDraftPhoto = dataUrl || '';
+  const prev = document.getElementById('editStudentPhotoPreview');
+  const empty = document.getElementById('editStudentNoPhoto');
+  const editBtn = document.getElementById('editStudentPhotoEditorBtn');
+  const clrBtn = document.getElementById('clearEditStudentPhotoBtn');
+  if (editStudentDraftPhoto) {
+    if (prev) { prev.src = editStudentDraftPhoto; prev.style.display = 'block'; }
+    if (empty) empty.classList.add('d-none');
+    if (editBtn) editBtn.classList.remove('d-none');
+    if (clrBtn) clrBtn.classList.remove('d-none');
+  } else {
+    if (prev) { prev.removeAttribute('src'); prev.style.display = 'none'; }
+    if (empty) empty.classList.remove('d-none');
+    if (editBtn) editBtn.classList.add('d-none');
+    if (clrBtn) clrBtn.classList.add('d-none');
+  }
+}
+
+function openAdminStudentPhotoEditor() {
+  if (!editStudentDraftPhoto) return;
+  openPhotoEditor(editStudentDraftPhoto, { maxDim: 500, aspect: 'orig' }, editedUrl => {
+    updateEditStudentPhotoUI(editedUrl);
+  });
+}
+
+function clearAdminStudentPhoto() {
+  const f = document.getElementById('editStudentPhotoFile');
+  if (f) f.value = '';
+  updateEditStudentPhotoUI('');
+}
+
 function openEditModal(id) {
   const s = allStudents.find(x => x.id === id);
   if (!s) return;
@@ -2221,10 +2340,20 @@ function openEditModal(id) {
   document.getElementById('editCareer').value = s.careerGoal || 'Job Placement';
   document.getElementById('editMobile').value = s.mobile || '';
   document.getElementById('editAddress').value = s.address || '';
+  const f = document.getElementById('editStudentPhotoFile');
+  if (f) f.value = '';
+  updateEditStudentPhotoUI(s.photoBase64 || '');
   new bootstrap.Modal(document.getElementById('editStudentModal')).show();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('editStudentPhotoFile')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    if (!file || !file.type.startsWith('image/')) return;
+    const dataUrl = await compressUploadedFile(file);
+    updateEditStudentPhotoUI(dataUrl);
+  });
+
   document.getElementById('editStudentForm')?.addEventListener('submit', async e => {
     e.preventDefault();
     const id = document.getElementById('editStudentId').value;
@@ -2254,7 +2383,8 @@ document.addEventListener('DOMContentLoaded', () => {
         areaType: document.getElementById('editArea').value,
         careerGoal: document.getElementById('editCareer').value,
         mobile: document.getElementById('editMobile').value.trim(),
-        address: document.getElementById('editAddress').value.trim()
+        address: document.getElementById('editAddress').value.trim(),
+        photoBase64: editStudentDraftPhoto
       });
       bootstrap.Modal.getInstance(document.getElementById('editStudentModal'))?.hide();
       renderDashboard(allStudents);
@@ -2326,3 +2456,184 @@ async function downloadPDF(id, directRecord = null) {
     wrapper.style.zIndex = '-1';
   }
 }
+
+// ── UNIVERSAL PHOTO EDITOR (ROTATE, FLIP, ZOOM, PAN, BRIGHTNESS, CONTRAST) ──
+const _photoEditor = {
+  img: null,
+  rotate: 0,
+  flipH: false,
+  flipV: false,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  brightness: 100,
+  contrast: 100,
+  aspect: 'orig',
+  maxDim: 800,
+  onApply: null,
+  dragging: false,
+  lastX: 0,
+  lastY: 0
+};
+
+function openPhotoEditor(dataUrl, opts = {}, onApplyCallback = null) {
+  if (!dataUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    _photoEditor.img = img;
+    _photoEditor.maxDim = opts.maxDim || 800;
+    _photoEditor.onApply = onApplyCallback;
+    _photoEditor.rotate = 0;
+    _photoEditor.flipH = false;
+    _photoEditor.flipV = false;
+    _photoEditor.zoom = 1;
+    _photoEditor.panX = 0;
+    _photoEditor.panY = 0;
+    _photoEditor.brightness = 100;
+    _photoEditor.contrast = 100;
+    _photoEditor.aspect = opts.aspect || 'orig';
+    syncPhotoEditorControls();
+    renderPhotoEditorCanvas();
+    new bootstrap.Modal(document.getElementById('photoEditorModal')).show();
+  };
+  img.src = dataUrl;
+}
+
+function syncPhotoEditorControls() {
+  const aspectEl = document.getElementById('editorAspectSelect');
+  const zoomEl = document.getElementById('editorZoomRange');
+  const brightEl = document.getElementById('editorBrightRange');
+  const contrastEl = document.getElementById('editorContrastRange');
+  if (aspectEl) aspectEl.value = _photoEditor.aspect;
+  if (zoomEl) zoomEl.value = String(_photoEditor.zoom);
+  if (brightEl) brightEl.value = String(_photoEditor.brightness);
+  if (contrastEl) contrastEl.value = String(_photoEditor.contrast);
+  const zv = document.getElementById('editorZoomVal');
+  const bv = document.getElementById('editorBrightVal');
+  const cv = document.getElementById('editorContrastVal');
+  if (zv) zv.textContent = Number(_photoEditor.zoom).toFixed(2).replace(/\.00$/, '.0') + '×';
+  if (bv) bv.textContent = _photoEditor.brightness + '%';
+  if (cv) cv.textContent = _photoEditor.contrast + '%';
+}
+
+function editorComputeCanvasSize(targetMax = 480) {
+  const img = _photoEditor.img;
+  if (!img) return { cw: 400, ch: 300, iw: 400, ih: 300 };
+  const quarterTurn = Math.abs(_photoEditor.rotate) % 180 === 90;
+  const iw = quarterTurn ? img.naturalHeight : img.naturalWidth;
+  const ih = quarterTurn ? img.naturalWidth : img.naturalHeight;
+
+  let ratio = iw / Math.max(1, ih);
+  if (_photoEditor.aspect === '1:1') ratio = 1;
+  else if (_photoEditor.aspect === '4:5') ratio = 4 / 5;
+  else if (_photoEditor.aspect === '16:9') ratio = 16 / 9;
+
+  const cw = ratio >= 1 ? targetMax : Math.round(targetMax * ratio);
+  const ch = ratio >= 1 ? Math.round(targetMax / ratio) : targetMax;
+  return { cw: Math.max(1, cw), ch: Math.max(1, ch), iw, ih };
+}
+
+function drawEditedImageOnCanvas(canvas, targetMax) {
+  const img = _photoEditor.img;
+  if (!canvas || !img) return;
+  const { cw, ch, iw, ih } = editorComputeCanvasSize(targetMax);
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, cw, ch);
+
+  ctx.save();
+  ctx.filter = `brightness(${_photoEditor.brightness}%) contrast(${_photoEditor.contrast}%)`;
+  const coverScale = Math.max(cw / iw, ch / ih) * _photoEditor.zoom;
+  const offsetScale = targetMax / 480;
+  ctx.translate(cw / 2 + _photoEditor.panX * offsetScale, ch / 2 + _photoEditor.panY * offsetScale);
+  ctx.rotate((_photoEditor.rotate * Math.PI) / 180);
+  ctx.scale((_photoEditor.flipH ? -1 : 1) * coverScale, (_photoEditor.flipV ? -1 : 1) * coverScale);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  ctx.restore();
+}
+
+function renderPhotoEditorCanvas() {
+  drawEditedImageOnCanvas(document.getElementById('photoEditorCanvas'), 480);
+}
+
+function editorRotate(deg) {
+  _photoEditor.rotate = (_photoEditor.rotate + deg + 360) % 360;
+  renderPhotoEditorCanvas();
+}
+
+function editorFlip(axis) {
+  if (axis === 'h') _photoEditor.flipH = !_photoEditor.flipH;
+  if (axis === 'v') _photoEditor.flipV = !_photoEditor.flipV;
+  renderPhotoEditorCanvas();
+}
+
+function editorSetAspect(val) {
+  _photoEditor.aspect = val;
+  _photoEditor.panX = 0;
+  _photoEditor.panY = 0;
+  renderPhotoEditorCanvas();
+}
+
+function editorUpdateControl() {
+  _photoEditor.zoom = parseFloat(document.getElementById('editorZoomRange')?.value || '1');
+  _photoEditor.brightness = parseInt(document.getElementById('editorBrightRange')?.value || '100', 10);
+  _photoEditor.contrast = parseInt(document.getElementById('editorContrastRange')?.value || '100', 10);
+  syncPhotoEditorControls();
+  renderPhotoEditorCanvas();
+}
+
+function resetPhotoEditor() {
+  _photoEditor.rotate = 0;
+  _photoEditor.flipH = false;
+  _photoEditor.flipV = false;
+  _photoEditor.zoom = 1;
+  _photoEditor.panX = 0;
+  _photoEditor.panY = 0;
+  _photoEditor.brightness = 100;
+  _photoEditor.contrast = 100;
+  _photoEditor.aspect = 'orig';
+  syncPhotoEditorControls();
+  renderPhotoEditorCanvas();
+}
+
+function applyPhotoEditor() {
+  if (!_photoEditor.img) return;
+  const out = document.createElement('canvas');
+  drawEditedImageOnCanvas(out, _photoEditor.maxDim || 800);
+  const dataUrl = out.toDataURL('image/jpeg', 0.86);
+  bootstrap.Modal.getInstance(document.getElementById('photoEditorModal'))?.hide();
+  if (typeof _photoEditor.onApply === 'function') {
+    _photoEditor.onApply(dataUrl);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const canvas = document.getElementById('photoEditorCanvas');
+  if (canvas) {
+    const startDrag = (x, y) => { _photoEditor.dragging = true; _photoEditor.lastX = x; _photoEditor.lastY = y; canvas.style.cursor = 'grabbing'; };
+    const moveDrag = (x, y) => {
+      if (!_photoEditor.dragging) return;
+      _photoEditor.panX += (x - _photoEditor.lastX);
+      _photoEditor.panY += (y - _photoEditor.lastY);
+      _photoEditor.lastX = x;
+      _photoEditor.lastY = y;
+      renderPhotoEditorCanvas();
+    };
+    const endDrag = () => { _photoEditor.dragging = false; canvas.style.cursor = 'grab'; };
+
+    canvas.addEventListener('mousedown', e => startDrag(e.clientX, e.clientY));
+    window.addEventListener('mousemove', e => moveDrag(e.clientX, e.clientY));
+    window.addEventListener('mouseup', endDrag);
+    canvas.addEventListener('touchstart', e => { if (e.touches[0]) { e.preventDefault(); startDrag(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+    canvas.addEventListener('touchmove', e => { if (e.touches[0]) { e.preventDefault(); moveDrag(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+    canvas.addEventListener('touchend', endDrag);
+  }
+
+  document.getElementById('photoEditorModal')?.addEventListener('hidden.bs.modal', () => {
+    if (document.querySelector('.modal.show')) {
+      document.body.classList.add('modal-open');
+    }
+  });
+});

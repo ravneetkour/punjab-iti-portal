@@ -534,9 +534,6 @@ class PortalHandler(SimpleHTTPRequestHandler):
         if not self._is_admin():
             return self._send_json({"status": "error", "message": "Admin login required"}, 401)
         parsed = urlparse(self.path)
-        if not parsed.path.startswith("/api/students/"):
-            return self._send_json({"status": "error", "message": "Endpoint not found"}, 404)
-        sid = parsed.path.split("/api/students/", 1)[1].strip("/")
         length = int(self.headers.get("Content-Length", 0))
         raw_body = self.rfile.read(length) if length > 0 else b"{}"
         try:
@@ -544,11 +541,41 @@ class PortalHandler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             return self._send_json({"status": "error", "message": "Invalid JSON body"}, 400)
 
+        if parsed.path.startswith("/api/highlights/"):
+            hid = parsed.path.split("/api/highlights/", 1)[1].strip("/")
+            hl_fields = ["title", "category", "itiName", "district", "caption", "imageBase64"]
+            updates = []
+            params = []
+            for field in hl_fields:
+                if field in body:
+                    val = str(body[field]).strip()
+                    if field == "district":
+                        val = val.upper()
+                    updates.append(f"{field} = ?")
+                    params.append(val)
+            if not updates:
+                return self._send_json({"status": "error", "message": "No fields to update"}, 400)
+            params.append(hid)
+            with get_conn() as conn:
+                cur = conn.execute(f"UPDATE portal_highlights SET {', '.join(updates)} WHERE id = ?", params)
+                conn.commit()
+                if cur.rowcount == 0:
+                    return self._send_json({"status": "error", "message": "Highlight not found"}, 404)
+                updated = dict(conn.execute(
+                    "SELECT id, title, category, itiName, district, caption, imageBase64, createdAt FROM portal_highlights WHERE id = ?",
+                    (hid,),
+                ).fetchone())
+            return self._send_json({"status": "success", "highlight": updated})
+
+        if not parsed.path.startswith("/api/students/"):
+            return self._send_json({"status": "error", "message": "Endpoint not found"}, 404)
+        sid = parsed.path.split("/api/students/", 1)[1].strip("/")
+
         editable_fields = [
             "district", "itiCode", "itiName", "itiType", "tradeCode", "tradeName",
             "tradeSector", "session", "name", "fatherName", "motherName", "dob",
             "gender", "category", "areaType", "careerGoal", "aadhaar", "prnNo",
-            "apaarNo", "mobile", "email", "address", "pinCode"
+            "apaarNo", "mobile", "email", "address", "pinCode", "photoBase64"
         ]
         updates = []
         params = []
