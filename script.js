@@ -37,6 +37,37 @@ function getApiBase() {
   return (DEFAULT_CLOUD_API_URL || '').trim().replace(/\/+$/, '');
 }
 
+function isCloudGas(base = getApiBase()) {
+  return Boolean(base && base.includes('script.google.com'));
+}
+
+function fitDataUrlUnderLimit(dataUrl, maxChars = 42000) {
+  if (!dataUrl || dataUrl.length <= maxChars) return Promise.resolve(dataUrl || '');
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl.slice(0, maxChars));
+    img.onload = () => {
+      const steps = [
+        [720, 0.72], [580, 0.68], [460, 0.62], [360, 0.56], [280, 0.5]
+      ];
+      let out = dataUrl;
+      const c = document.createElement('canvas');
+      for (const [maxDim, q] of steps) {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxDim / Math.max(1, w, h));
+        c.width = Math.max(1, Math.round(w * scale));
+        c.height = Math.max(1, Math.round(h * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL('image/jpeg', q);
+        if (out.length <= maxChars) break;
+      }
+      resolve(out);
+    };
+    img.src = dataUrl;
+  });
+}
+
 function maskAadhaar(val) {
   const s = String(val || '').trim();
   return s.length >= 4 ? `XXXX-XXXX-${s.slice(-4)}` : '—';
@@ -226,16 +257,20 @@ async function createStudentRecord(payload) {
   const base = getApiBase();
   if (!_usingLocalFallback || base) {
     try {
-      const isGas = base.includes('script.google.com');
+      const isGas = isCloudGas(base);
+      const sendPayload = { ...payload };
+      if (isGas && sendPayload.photoBase64) {
+        sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 42000);
+      }
       const url = isGas ? base : `${base}/api/students`;
       const res = await fetch(url, {
         method: 'POST',
         headers: isGas ? { 'Content-Type': 'text/plain;charset=utf-8' } : { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isGas ? { action: 'create', ...payload } : payload)
+        body: JSON.stringify(isGas ? { action: 'create', ...sendPayload } : sendPayload)
       });
       const json = await res.json();
       if (res.ok && json.status === 'success') {
-        const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...payload };
+        const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...sendPayload };
         allStudents.unshift(student);
         return student;
       }
@@ -271,12 +306,16 @@ async function deleteStudentRecord(id) {
 async function updateStudentRecord(id, updates) {
   const base = getApiBase();
   if (!_usingLocalFallback) {
-    if (base.includes('script.google.com')) {
-      const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'update', id, ...updates }) });
+    if (isCloudGas(base)) {
+      const sendUpdates = { ...updates };
+      if (sendUpdates.photoBase64) {
+        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 42000);
+      }
+      const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'update', id, ...sendUpdates }) });
       const json = await res.json();
       if (json.status !== 'success') throw new Error(json.message || 'Update failed');
       const idx = allStudents.findIndex(s => s.id === id);
-      if (idx !== -1) allStudents[idx] = { ...allStudents[idx], ...updates };
+      if (idx !== -1) allStudents[idx] = { ...allStudents[idx], ...sendUpdates };
       return allStudents[idx];
     }
     const res = await fetch(`${base}/api/students/${encodeURIComponent(id)}`, {
@@ -326,7 +365,19 @@ function getActiveItiList() {
 
 async function loadItiColleges() {
   const base = getApiBase();
-  if (!base.includes('script.google.com') && isLocalServer()) {
+  if (isCloudGas(base)) {
+    try {
+      const res = await fetch(`${base}?action=listItis`, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.status === 'success' && Array.isArray(json.itis)) {
+          window.ITI_MASTER_DATA = json.itis;
+          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(json.itis));
+          return json.itis;
+        }
+      }
+    } catch (e) { /* fall back to local cache / default */ }
+  } else if (isLocalServer()) {
     try {
       const res = await fetch(`${base}/api/itis`);
       if (res.ok) {
@@ -1528,7 +1579,23 @@ function renderSettingsItiTable() {
 
 async function persistItiCollegeChanges(newList, apiPayload) {
   const base = getApiBase();
-  if (!base.includes('script.google.com') && isLocalServer() && apiPayload) {
+  if (isCloudGas(base) && apiPayload) {
+    try {
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'saveItis', ...apiPayload })
+      });
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.itis)) {
+        window.ITI_MASTER_DATA = json.itis;
+      } else {
+        window.ITI_MASTER_DATA = newList;
+      }
+    } catch (e) {
+      window.ITI_MASTER_DATA = newList;
+    }
+  } else if (isLocalServer() && apiPayload) {
     const res = await fetch(`${base}/api/itis`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -1663,7 +1730,21 @@ async function handleRemoveItiCollege(idx, dbId) {
   if (!target || !confirm(`Remove "${target.itiName}" from college dropdown?`)) return;
   try {
     const base = getApiBase();
-    if (!base.includes('script.google.com') && isLocalServer() && dbId) {
+    if (isCloudGas(base)) {
+      const updated = list.filter((_, i) => i !== idx);
+      try {
+        const res = await fetch(base, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'deleteIti', id: dbId || target.id, district: target.district, itiName: target.itiName })
+        });
+        const json = await res.json();
+        window.ITI_MASTER_DATA = (json && json.status === 'success' && Array.isArray(json.itis)) ? json.itis : updated;
+      } catch (e) {
+        window.ITI_MASTER_DATA = updated;
+      }
+      localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(window.ITI_MASTER_DATA));
+    } else if (isLocalServer() && dbId) {
       const res = await fetch(`${base}/api/itis/${dbId}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) throw new Error('Failed to remove college');
       await loadItiColleges();
@@ -1723,9 +1804,23 @@ function populateHighlightItiSelect() {
 
 async function loadHighlights() {
   const base = getApiBase();
-  if (!base.includes('script.google.com') && isLocalServer()) {
+  if (isCloudGas(base)) {
     try {
-      const res = await fetch(`${base}/api/highlights`);
+      const res = await fetch(`${base}?action=listHighlights`, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+          allHighlights = json.highlights;
+          try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(json.highlights)); } catch (e) {}
+          renderHomeHighlights(currentHighlightFilter);
+          renderAdminHighlightsGrid();
+          return allHighlights;
+        }
+      }
+    } catch (e) { /* fall back to static/localStorage */ }
+  } else if (isLocalServer()) {
+    try {
+      const res = await fetch(`${base}/api/highlights`, { cache: 'no-store' });
       if (res.ok) {
         const rows = await res.json();
         if (Array.isArray(rows)) {
@@ -1740,7 +1835,17 @@ async function loadHighlights() {
   }
   try {
     const saved = JSON.parse(localStorage.getItem(HIGHLIGHTS_STORAGE_KEY) || '[]');
-    allHighlights = Array.isArray(saved) ? saved : [];
+    if (Array.isArray(saved) && saved.length) {
+      allHighlights = saved;
+    } else {
+      const staticRes = await fetch('data/highlights.json', { cache: 'no-store' }).catch(() => null);
+      if (staticRes && staticRes.ok) {
+        const rows = await staticRes.json();
+        allHighlights = Array.isArray(rows) ? rows : [];
+      } else {
+        allHighlights = [];
+      }
+    }
   } catch (e) {
     allHighlights = [];
   }
@@ -1845,7 +1950,23 @@ async function handleUploadHighlights() {
     if (!items.length) throw new Error('No valid image files selected.');
 
     const base = getApiBase();
-    if (!base.includes('script.google.com') && isLocalServer()) {
+    const isGas = isCloudGas(base);
+    if (isGas) {
+      for (const it of items) {
+        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
+      }
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'createHighlights', items })
+      });
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+        allHighlights = json.highlights;
+      } else {
+        throw new Error('Cloud Apps Script needs re-deploy with updated google_apps_script.gs so public visitors see highlights.');
+      }
+    } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -1908,11 +2029,25 @@ async function handleDeleteHighlight(id) {
   if (!confirm('Remove this photo from Portal Highlights?')) return;
   try {
     const base = getApiBase();
-    if (!base.includes('script.google.com') && isLocalServer()) {
+    if (isCloudGas(base)) {
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'deleteHighlight', id })
+      });
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+        allHighlights = json.highlights;
+      } else {
+        allHighlights = allHighlights.filter(h => String(h.id) !== String(id));
+      }
+    } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) throw new Error('Delete failed');
+      allHighlights = allHighlights.filter(h => String(h.id) !== String(id));
+    } else {
+      allHighlights = allHighlights.filter(h => String(h.id) !== String(id));
     }
-    allHighlights = allHighlights.filter(h => String(h.id) !== String(id));
     try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
@@ -1939,7 +2074,22 @@ async function importHighlightsJson(evt) {
     const valid = parsed.filter(x => x && x.imageBase64);
     if (!valid.length) throw new Error('No highlight photos found in JSON.');
     const base = getApiBase();
-    if (!base.includes('script.google.com') && isLocalServer()) {
+    if (isCloudGas(base)) {
+      for (const it of valid) {
+        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
+      }
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'createHighlights', items: valid })
+      });
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+        allHighlights = json.highlights;
+      } else {
+        throw new Error('Cloud Apps Script needs re-deploy with updated google_apps_script.gs.');
+      }
+    } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -2001,7 +2151,20 @@ async function saveHighlightEdits() {
 
   try {
     const base = getApiBase();
-    if (!base.includes('script.google.com') && isLocalServer()) {
+    if (isCloudGas(base)) {
+      payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 42000);
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'updateHighlight', id, ...payload })
+      });
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+        allHighlights = json.highlights;
+      } else {
+        throw new Error(json.message || 'Cloud Apps Script update failed — redeploy google_apps_script.gs.');
+      }
+    } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
