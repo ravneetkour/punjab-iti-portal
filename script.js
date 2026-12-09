@@ -1951,6 +1951,7 @@ async function handleUploadHighlights() {
 
     const base = getApiBase();
     const isGas = isCloudGas(base);
+    let syncedToCloud = true;
     if (isGas) {
       for (const it of items) {
         it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
@@ -1964,7 +1965,14 @@ async function handleUploadHighlights() {
       if (json && json.status === 'success' && Array.isArray(json.highlights)) {
         allHighlights = json.highlights;
       } else {
-        throw new Error('Cloud Apps Script needs re-deploy with updated google_apps_script.gs so public visitors see highlights.');
+        syncedToCloud = false;
+        const now = new Date().toISOString();
+        const created = items.map(it => ({
+          id: 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase(),
+          ...it,
+          createdAt: now
+        }));
+        allHighlights = [...created, ...allHighlights];
       }
     } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights`, {
@@ -1991,7 +1999,11 @@ async function handleUploadHighlights() {
     document.getElementById('highlightCaption').value = '';
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
-    setHighlightSettingsMsg(`✅ Published ${items.length} photo(s) to Portal Highlights!`);
+    if (isGas && !syncedToCloud) {
+      setHighlightSettingsMsg(`⚠️ Saved ${items.length} photo(s) in this browser! Click "📋 Copy Updated Apps Script" & deploy a New Version in Google Apps Script so ALL public visitors see them.`, true);
+    } else {
+      setHighlightSettingsMsg(`✅ Published ${items.length} photo(s) to Portal Highlights!`);
+    }
   } catch (err) {
     setHighlightSettingsMsg('❌ ' + err.message, true);
   } finally {
@@ -2074,7 +2086,9 @@ async function importHighlightsJson(evt) {
     const valid = parsed.filter(x => x && x.imageBase64);
     if (!valid.length) throw new Error('No highlight photos found in JSON.');
     const base = getApiBase();
-    if (isCloudGas(base)) {
+    const isGas = isCloudGas(base);
+    let syncedToCloud = true;
+    if (isGas) {
       for (const it of valid) {
         it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
       }
@@ -2087,7 +2101,8 @@ async function importHighlightsJson(evt) {
       if (json && json.status === 'success' && Array.isArray(json.highlights)) {
         allHighlights = json.highlights;
       } else {
-        throw new Error('Cloud Apps Script needs re-deploy with updated google_apps_script.gs.');
+        syncedToCloud = false;
+        allHighlights = [...valid, ...allHighlights];
       }
     } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights`, {
@@ -2104,7 +2119,11 @@ async function importHighlightsJson(evt) {
     try { localStorage.setItem(HIGHLIGHTS_STORAGE_KEY, JSON.stringify(allHighlights)); } catch (e) {}
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
-    setHighlightSettingsMsg(`✅ Imported ${valid.length} highlight photo(s)!`);
+    if (isGas && !syncedToCloud) {
+      setHighlightSettingsMsg(`⚠️ Imported ${valid.length} photo(s) in this browser! Click "📋 Copy Updated Apps Script" & deploy a New Version in Google Apps Script to share publicly.`, true);
+    } else {
+      setHighlightSettingsMsg(`✅ Imported ${valid.length} highlight photo(s)!`);
+    }
   } catch (err) {
     setHighlightSettingsMsg('❌ ' + err.message, true);
   } finally {
@@ -2151,7 +2170,9 @@ async function saveHighlightEdits() {
 
   try {
     const base = getApiBase();
-    if (isCloudGas(base)) {
+    const isGas = isCloudGas(base);
+    let syncedToCloud = true;
+    if (isGas) {
       payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 42000);
       const res = await fetch(base, {
         method: 'POST',
@@ -2162,7 +2183,8 @@ async function saveHighlightEdits() {
       if (json && json.status === 'success' && Array.isArray(json.highlights)) {
         allHighlights = json.highlights;
       } else {
-        throw new Error(json.message || 'Cloud Apps Script update failed — redeploy google_apps_script.gs.');
+        syncedToCloud = false;
+        allHighlights = allHighlights.map(h => String(h.id) === String(id) ? { ...h, ...payload } : h);
       }
     } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights/${encodeURIComponent(id)}`, {
@@ -2180,9 +2202,25 @@ async function saveHighlightEdits() {
     bootstrap.Modal.getInstance(document.getElementById('editHighlightModal'))?.hide();
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
-    setHighlightSettingsMsg(`✅ Updated highlight "${title}"!`);
+    if (isGas && !syncedToCloud) {
+      setHighlightSettingsMsg(`⚠️ Updated "${title}" locally! Click "📋 Copy Updated Apps Script" & deploy a New Version in Google Apps Script so public visitors see your edits.`, true);
+    } else {
+      setHighlightSettingsMsg(`✅ Updated highlight "${title}"!`);
+    }
   } catch (err) {
     alert('Failed to save photo edits: ' + err.message);
+  }
+}
+
+async function copyUpdatedAppsScript() {
+  try {
+    const res = await fetch('google_apps_script.gs', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Could not load google_apps_script.gs');
+    const code = await res.text();
+    await navigator.clipboard.writeText(code);
+    alert('✅ Copied the updated Google Apps Script code!\n\nNext steps in your Google Sheet:\n1. Extensions -> Apps Script\n2. Select All -> Paste -> Save\n3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy');
+  } catch (err) {
+    window.open('google_apps_script.gs', '_blank');
   }
 }
 
