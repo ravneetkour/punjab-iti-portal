@@ -589,6 +589,8 @@ function setProfilePhoto(dataUrl, label) {
   const emptyEl = document.getElementById('noPhotoLabel');
   const clearBtn = document.getElementById('clearPhotoBtn');
   const editBtn = document.getElementById('editPhotoBtn');
+  const previewCard = document.getElementById('photoPreviewCard');
+  const errPhoto = document.getElementById('err-photo');
 
   if (capturedPhotoBase64) {
     if (prevEl) { prevEl.src = capturedPhotoBase64; prevEl.style.display = 'block'; }
@@ -596,12 +598,15 @@ function setProfilePhoto(dataUrl, label) {
     if (emptyEl) emptyEl.classList.add('d-none');
     if (clearBtn) clearBtn.classList.remove('d-none');
     if (editBtn) editBtn.classList.remove('d-none');
+    if (previewCard) { previewCard.classList.remove('is-invalid'); previewCard.classList.add('is-valid'); }
+    if (errPhoto) errPhoto.classList.add('hidden');
   } else {
     if (prevEl) { prevEl.removeAttribute('src'); prevEl.style.display = 'none'; }
     if (nameEl) { nameEl.textContent = ''; nameEl.style.display = 'none'; }
     if (emptyEl) emptyEl.classList.remove('d-none');
     if (clearBtn) clearBtn.classList.add('d-none');
     if (editBtn) editBtn.classList.add('d-none');
+    if (previewCard) previewCard.classList.remove('is-valid', 'is-invalid');
   }
 }
 
@@ -877,6 +882,9 @@ function validateStudentForm() {
   const fName = document.getElementById('fatherName').value.trim();
   if (!setFieldState('fatherName', 'err-father', fName.length >= 3 && /^[a-zA-Z\s.'-]+$/.test(fName))) ok = false;
 
+  const mName = document.getElementById('motherName').value.trim();
+  if (!setFieldState('motherName', 'err-mother', mName.length >= 3 && /^[a-zA-Z\s.'-]+$/.test(mName))) ok = false;
+
   const dobVal = getDobFromDropdowns('dobDay', 'dobMonth', 'dobYear');
   const dobOk = !!dobVal;
   ['dobDay', 'dobMonth', 'dobYear'].forEach(id => {
@@ -896,8 +904,11 @@ function validateStudentForm() {
   const aadhaar = document.getElementById('aadhaar').value.trim();
   if (!setFieldState('aadhaar', 'err-aadhaar', /^[0-9]{12}$/.test(aadhaar))) ok = false;
 
+  const prnNo = document.getElementById('prnNo').value.trim();
+  if (!setFieldState('prnNo', 'err-prn', prnNo.length >= 5 && /^[a-zA-Z0-9-]+$/.test(prnNo))) ok = false;
+
   const apaar = document.getElementById('apaarNo').value.trim();
-  if (!setFieldState('apaarNo', 'err-apaar', !apaar || /^[0-9]{12}$/.test(apaar))) ok = false;
+  if (!setFieldState('apaarNo', 'err-apaar', /^[0-9]{12}$/.test(apaar))) ok = false;
 
   if (!setFieldState('areaType', 'err-area', !!document.getElementById('areaType').value)) ok = false;
   if (!setFieldState('careerGoal', 'err-career', !!document.getElementById('careerGoal').value)) ok = false;
@@ -906,10 +917,23 @@ function validateStudentForm() {
   if (!setFieldState('mobile', 'err-mobile', /^[6-9][0-9]{9}$/.test(mob))) ok = false;
 
   const email = document.getElementById('email').value.trim();
-  if (!setFieldState('email', 'err-email', !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ok = false;
+  if (!setFieldState('email', 'err-email', /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ok = false;
+
+  const pinCode = document.getElementById('pinCode').value.trim();
+  if (!setFieldState('pinCode', 'err-pin', /^[0-9]{6}$/.test(pinCode))) ok = false;
 
   const addr = document.getElementById('address').value.trim();
   if (!setFieldState('address', 'err-address', addr.length >= 8)) ok = false;
+
+  const photoOk = !!capturedPhotoBase64;
+  const previewCard = document.getElementById('photoPreviewCard');
+  const errPhoto = document.getElementById('err-photo');
+  if (previewCard) {
+    previewCard.classList.remove('is-valid', 'is-invalid');
+    previewCard.classList.add(photoOk ? 'is-valid' : 'is-invalid');
+  }
+  if (errPhoto) errPhoto.classList.toggle('hidden', photoOk);
+  if (!photoOk) ok = false;
 
   const banner = document.getElementById('validationBanner');
   banner.classList.toggle('show', !ok);
