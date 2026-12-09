@@ -41,14 +41,14 @@ function isCloudGas(base = getApiBase()) {
   return Boolean(base && base.includes('script.google.com'));
 }
 
-function fitDataUrlUnderLimit(dataUrl, maxChars = 42000) {
+function fitDataUrlUnderLimit(dataUrl, maxChars = 1400000) {
   if (!dataUrl || dataUrl.length <= maxChars) return Promise.resolve(dataUrl || '');
   return new Promise(resolve => {
     const img = new Image();
     img.onerror = () => resolve(dataUrl.slice(0, maxChars));
     img.onload = () => {
       const steps = [
-        [720, 0.72], [580, 0.68], [460, 0.62], [360, 0.56], [280, 0.5]
+        [1280, 0.84], [960, 0.78], [720, 0.72], [580, 0.65]
       ];
       let out = dataUrl;
       const c = document.createElement('canvas');
@@ -66,6 +66,20 @@ function fitDataUrlUnderLimit(dataUrl, maxChars = 42000) {
     };
     img.src = dataUrl;
   });
+}
+
+async function resolveEditableDataUrl(src) {
+  const val = String(src || '').trim();
+  if (!val || val.startsWith('data:')) return val;
+  const base = getApiBase();
+  if (/^https?:\/\//i.test(val) && isCloudGas(base)) {
+    try {
+      const res = await fetch(`${base}?action=getFileData&url=${encodeURIComponent(val)}`, { cache: 'no-store' });
+      const json = await res.json();
+      if (json && json.status === 'success' && json.dataUrl) return json.dataUrl;
+    } catch (e) { /* fall back to original URL */ }
+  }
+  return val;
 }
 
 function maskAadhaar(val) {
@@ -260,7 +274,7 @@ async function createStudentRecord(payload) {
       const isGas = isCloudGas(base);
       const sendPayload = { ...payload };
       if (isGas && sendPayload.photoBase64) {
-        sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 42000);
+        sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 900000);
       }
       const url = isGas ? base : `${base}/api/students`;
       const res = await fetch(url, {
@@ -309,7 +323,7 @@ async function updateStudentRecord(id, updates) {
     if (isCloudGas(base)) {
       const sendUpdates = { ...updates };
       if (sendUpdates.photoBase64) {
-        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 42000);
+        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 900000);
       }
       const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'update', id, ...sendUpdates }) });
       const json = await res.json();
@@ -1897,7 +1911,11 @@ function openHighlightLightbox(id) {
   document.getElementById('lightboxCategory').textContent = h.category || 'Highlight';
   document.getElementById('lightboxTitle').textContent = h.title || 'Campus Highlight';
   document.getElementById('lightboxImage').src = h.imageBase64;
-  document.getElementById('lightboxIti').textContent = h.itiName ? `🏛️ ${h.itiName}${h.district ? ` (${h.district})` : ''}` : (h.district || 'Punjab ITI Portal');
+  const locText = h.itiName ? `🏛️ ${h.itiName}${h.district ? ` (${h.district})` : ''}` : (h.district || 'Punjab ITI Portal');
+  const itiEl = document.getElementById('lightboxIti');
+  if (itiEl) {
+    itiEl.innerHTML = escapeHtml(locText) + (h.driveUrl ? ` &nbsp;·&nbsp; <a href="${escapeHtml(h.driveUrl)}" target="_blank" rel="noopener noreferrer">↗ Open Full Photo in Drive</a>` : '');
+  }
   document.getElementById('lightboxCaption').textContent = h.caption || '';
   new bootstrap.Modal(document.getElementById('highlightLightboxModal')).show();
 }
@@ -1954,7 +1972,7 @@ async function handleUploadHighlights() {
     let syncedToCloud = true;
     if (isGas) {
       for (const it of items) {
-        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
+        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 1400000);
       }
       const res = await fetch(base, {
         method: 'POST',
@@ -2090,7 +2108,7 @@ async function importHighlightsJson(evt) {
     let syncedToCloud = true;
     if (isGas) {
       for (const it of valid) {
-        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 42000);
+        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 1400000);
       }
       const res = await fetch(base, {
         method: 'POST',
@@ -2173,7 +2191,9 @@ async function saveHighlightEdits() {
     const isGas = isCloudGas(base);
     let syncedToCloud = true;
     if (isGas) {
-      payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 42000);
+      if (String(payload.imageBase64 || '').startsWith('data:image/')) {
+        payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 1400000);
+      }
       const res = await fetch(base, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2218,7 +2238,7 @@ async function copyUpdatedAppsScript() {
     if (!res.ok) throw new Error('Could not load google_apps_script.gs');
     const code = await res.text();
     await navigator.clipboard.writeText(code);
-    alert('✅ Copied the updated Google Apps Script code!\n\nNext steps in your Google Sheet:\n1. Extensions -> Apps Script\n2. Select All -> Paste -> Save\n3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy');
+    alert('✅ Copied the updated Google Apps Script code (Google Drive + Sheets)!\n\nNext steps in your Google Sheet:\n1. Extensions -> Apps Script\n2. Select All -> Paste -> Save\n3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy\n4. Click "Authorize access" -> Allow Google Drive so photos save in your "Punjab ITI Portal Photos" Drive folder!');
   } catch (err) {
     window.open('google_apps_script.gs', '_blank');
   }
@@ -2463,6 +2483,7 @@ function viewStudentModal(id) {
         <div class="mb-1"><span class="id-badge">${escapeHtml(s.id)}</span></div>
         <h5 class="mb-0 fw-bold">${escapeHtml(s.name)}</h5>
         <div class="small text-muted fw-bold">${escapeHtml(s.tradeName)} · ${escapeHtml(s.session || '—')}</div>
+        ${(adminToken && s.photoDriveUrl) ? `<a href="${escapeHtml(s.photoDriveUrl)}" target="_blank" rel="noopener noreferrer" class="small fw-semibold text-primary text-decoration-none">↗ Open Photo in Google Drive</a>` : ''}
       </div>
     </div>
     <div class="row g-3 small">
@@ -2632,7 +2653,7 @@ async function downloadPDF(id, directRecord = null) {
   const photoPh = document.getElementById('pdfPhotoPlaceholder');
 
   if (item.photoBase64) {
-    photoEl.src = item.photoBase64;
+    photoEl.src = await resolveEditableDataUrl(item.photoBase64);
     photoEl.style.display = 'block';
     photoPh.style.display = 'none';
   } else {
@@ -2677,9 +2698,11 @@ const _photoEditor = {
   lastY: 0
 };
 
-function openPhotoEditor(dataUrl, opts = {}, onApplyCallback = null) {
+async function openPhotoEditor(dataUrl, opts = {}, onApplyCallback = null) {
   if (!dataUrl) return;
+  const safeSrc = await resolveEditableDataUrl(dataUrl);
   const img = new Image();
+  if (/^https?:\/\//i.test(safeSrc)) img.crossOrigin = 'anonymous';
   img.onload = () => {
     _photoEditor.img = img;
     _photoEditor.maxDim = opts.maxDim || 800;
@@ -2697,7 +2720,7 @@ function openPhotoEditor(dataUrl, opts = {}, onApplyCallback = null) {
     renderPhotoEditorCanvas();
     new bootstrap.Modal(document.getElementById('photoEditorModal')).show();
   };
-  img.src = dataUrl;
+  img.src = safeSrc;
 }
 
 function syncPhotoEditorControls() {

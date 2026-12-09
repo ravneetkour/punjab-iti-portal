@@ -1,30 +1,36 @@
 /**
- * Google Apps Script — Shared Database Backend for GitHub Pages Deployment
- * Sheets managed automatically:
- *   1. Students     (student records + photoBase64)
- *   2. Highlights   (Portal Highlights: Group Photo, Classroom Photo, Lab, Events)
- *   3. ITIColleges  (Admin-configured ITI college dropdown list)
+ * Google Apps Script — Shared Google Sheet + Google Drive Backend
+ * Saves Student Profiles, ITI Colleges, and Portal Highlights in Google Sheets,
+ * and stores actual uploaded image files (.jpg/.png) in Google Drive folders:
+ *   Google Drive / Punjab ITI Portal Photos / Student Profiles
+ *   Google Drive / Punjab ITI Portal Photos / Portal Highlights
  *
  * Setup / Update Steps:
  * 1. Open your Google Sheet -> Extensions -> Apps Script
  * 2. Paste this full code and Save
- * 3. Deploy -> Manage deployments -> Edit (pencil) -> New version -> Deploy
- *    (Execute as: Me, Who has access: Anyone)
+ * 3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy
+ *    (Execute as: Me, Who has access: Anyone — click "Authorize" for Google Drive when prompted)
  */
 
 const SHEET_NAME = 'Students';
 const HIGHLIGHTS_SHEET = 'Highlights';
 const ITIS_SHEET = 'ITIColleges';
 
+const DRIVE_ROOT_FOLDER = 'Punjab ITI Portal Photos';
+const DRIVE_STUDENT_FOLDER = 'Student Profiles';
+const DRIVE_HIGHLIGHT_FOLDER = 'Portal Highlights';
+
 const HEADERS = [
   'id', 'timestamp', 'state', 'district', 'itiCode', 'itiName', 'itiType',
   'tradeCode', 'tradeName', 'tradeSector', 'session', 'name', 'fatherName',
   'motherName', 'dob', 'gender', 'category', 'aadhaar', 'prnNo', 'apaarNo',
-  'areaType', 'careerGoal', 'mobile', 'email', 'address', 'pinCode', 'photoBase64'
+  'areaType', 'careerGoal', 'mobile', 'email', 'address', 'pinCode',
+  'photoBase64', 'photoDriveUrl'
 ];
 
 const HIGHLIGHT_HEADERS = [
-  'id', 'title', 'category', 'itiName', 'district', 'caption', 'imageBase64', 'createdAt'
+  'id', 'title', 'category', 'itiName', 'district', 'caption',
+  'imageBase64', 'driveUrl', 'createdAt'
 ];
 
 const ITI_HEADERS = ['id', 'district', 'itiName', 'itiType'];
@@ -62,6 +68,55 @@ function getOrCreateSheet(name, expectedHeaders, seedRows) {
   return sheet;
 }
 
+function getOrCreateDriveSubfolder(subName) {
+  const rootIter = DriveApp.getFoldersByName(DRIVE_ROOT_FOLDER);
+  const rootFolder = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder(DRIVE_ROOT_FOLDER);
+  const subIter = rootFolder.getFoldersByName(subName);
+  return subIter.hasNext() ? subIter.next() : rootFolder.createFolder(subName);
+}
+
+function extractDriveFileId(url) {
+  const s = String(url || '');
+  let m = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  m = s.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : '';
+}
+
+function saveImageToDrive(imageInput, subFolderName, fileBaseName) {
+  const val = String(imageInput || '').trim();
+  if (!val) return { viewUrl: '', driveUrl: '' };
+  if (/^https?:\/\//i.test(val)) {
+    const existingId = extractDriveFileId(val);
+    return {
+      viewUrl: val,
+      driveUrl: existingId ? ('https://drive.google.com/file/d/' + existingId + '/view') : val
+    };
+  }
+  const match = val.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return { viewUrl: val.slice(0, 49000), driveUrl: '' };
+
+  const mimeType = match[1];
+  const ext = mimeType.indexOf('png') !== -1 ? 'png' : 'jpg';
+  const bytes = Utilities.base64Decode(match[2]);
+  const safeName = String(fileBaseName || 'photo').replace(/[^\w.-]+/g, '_') + '.' + ext;
+  const folder = getOrCreateDriveSubfolder(subFolderName);
+  const file = folder.createFile(Utilities.newBlob(bytes, mimeType, safeName));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const fileId = file.getId();
+  const maxWidth = subFolderName === DRIVE_HIGHLIGHT_FOLDER ? 1200 : 800;
+  return {
+    viewUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + maxWidth,
+    driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view'
+  };
+}
+
+function trashDriveFileByUrl(url) {
+  const fileId = extractDriveFileId(url);
+  if (!fileId) return;
+  try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e) {}
+}
+
 function sheetRowsToObjects(sheet, reverseOrder) {
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
@@ -87,6 +142,18 @@ function doGet(e) {
     return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
   }
 
+  if (action === 'getFileData') {
+    const fileId = extractDriveFileId((e && e.parameter && (e.parameter.id || e.parameter.url)) || '');
+    if (!fileId) return jsonOut({ status: 'error', message: 'Missing file id' });
+    try {
+      const blob = DriveApp.getFileById(fileId).getBlob();
+      const dataUrl = 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
+      return jsonOut({ status: 'success', dataUrl });
+    } catch (err) {
+      return jsonOut({ status: 'error', message: String(err) });
+    }
+  }
+
   const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
   return jsonOut(sheetRowsToObjects(sheet, true));
 }
@@ -103,14 +170,17 @@ function doPost(e) {
     items.forEach(it => {
       if (!it || !it.imageBase64) return;
       const id = 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+      const title = String(it.title || 'Campus Highlight').trim();
+      const driveSaved = saveImageToDrive(it.imageBase64, DRIVE_HIGHLIGHT_FOLDER, id + '_' + title);
       const rec = {
         id,
-        title: String(it.title || 'Campus Highlight').trim(),
+        title,
         category: String(it.category || 'Group Photo').trim(),
         itiName: String(it.itiName || '').trim(),
         district: String(it.district || '').trim().toUpperCase(),
         caption: String(it.caption || '').trim(),
-        imageBase64: String(it.imageBase64).slice(0, 49500),
+        imageBase64: driveSaved.viewUrl,
+        driveUrl: driveSaved.driveUrl,
         createdAt: ts
       };
       sheet.appendRow(HIGHLIGHT_HEADERS.map(h => rec[h] || ''));
@@ -123,12 +193,19 @@ function doPost(e) {
     const rows = sheet.getDataRange().getValues();
     const headers = rows[0].map(String);
     const idIdx = headers.indexOf('id');
+    const imgIdx = headers.indexOf('imageBase64');
+    const driveIdx = headers.indexOf('driveUrl');
     for (let r = 1; r < rows.length; r++) {
       if (String(rows[r][idIdx]) === String(body.id)) {
+        if (body.imageBase64 && String(body.imageBase64).indexOf('data:image/') === 0) {
+          if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
+          const saved = saveImageToDrive(body.imageBase64, DRIVE_HIGHLIGHT_FOLDER, String(body.id) + '_' + String(body.title || 'Highlight'));
+          body.imageBase64 = saved.viewUrl;
+          if (driveIdx !== -1) body.driveUrl = saved.driveUrl;
+        }
         headers.forEach((h, c) => {
           if (h !== 'id' && h !== 'createdAt' && body[h] !== undefined) {
-            const val = h === 'imageBase64' ? String(body[h]).slice(0, 49500) : body[h];
-            sheet.getRange(r + 1, c + 1).setValue(val);
+            sheet.getRange(r + 1, c + 1).setValue(body[h]);
           }
         });
         return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
@@ -140,9 +217,12 @@ function doPost(e) {
   if (action === 'deleteHighlight' && body.id) {
     const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
     const rows = sheet.getDataRange().getValues();
-    const idIdx = rows[0].map(String).indexOf('id');
+    const headers = rows[0].map(String);
+    const idIdx = headers.indexOf('id');
+    const imgIdx = headers.indexOf('imageBase64');
     for (let r = rows.length - 1; r >= 1; r--) {
       if (String(rows[r][idIdx]) === String(body.id)) {
+        if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
         sheet.deleteRow(r + 1);
         return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
       }
@@ -206,7 +286,11 @@ function doPost(e) {
     const id = 'ITI-PB-' + Math.floor(100000 + Math.random() * 900000);
     const ts = new Date().toISOString();
     const record = { id, timestamp: ts, state: 'PUNJAB', ...body };
-    if (record.photoBase64) record.photoBase64 = String(record.photoBase64).slice(0, 49500);
+    if (record.photoBase64) {
+      const saved = saveImageToDrive(record.photoBase64, DRIVE_STUDENT_FOLDER, id + '_' + String(record.name || 'Student'));
+      record.photoBase64 = saved.viewUrl;
+      record.photoDriveUrl = saved.driveUrl;
+    }
     sheet.appendRow(HEADERS.map(h => record[h] || ''));
     return jsonOut({ status: 'success', id, student: record });
   }
@@ -214,15 +298,25 @@ function doPost(e) {
   const rows = sheet.getDataRange().getValues();
   const headers = rows[0].map(String);
   const idIdx = headers.indexOf('id');
+  const photoIdx = headers.indexOf('photoBase64');
+  const photoDriveIdx = headers.indexOf('photoDriveUrl');
 
   if (action === 'update' && body.id) {
     for (let r = 1; r < rows.length; r++) {
       if (String(rows[r][idIdx]) === String(body.id)) {
-        headers.forEach((h, c) => {
-          if (body[h] !== undefined) {
-            const val = h === 'photoBase64' ? String(body[h]).slice(0, 49500) : body[h];
-            sheet.getRange(r + 1, c + 1).setValue(val);
+        if (body.photoBase64 !== undefined) {
+          if (String(body.photoBase64).indexOf('data:image/') === 0) {
+            if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
+            const saved = saveImageToDrive(body.photoBase64, DRIVE_STUDENT_FOLDER, String(body.id) + '_' + String(body.name || 'Student'));
+            body.photoBase64 = saved.viewUrl;
+            if (photoDriveIdx !== -1) body.photoDriveUrl = saved.driveUrl;
+          } else if (body.photoBase64 === '' && photoIdx !== -1 && rows[r][photoIdx]) {
+            trashDriveFileByUrl(rows[r][photoIdx]);
+            if (photoDriveIdx !== -1) body.photoDriveUrl = '';
           }
+        }
+        headers.forEach((h, c) => {
+          if (body[h] !== undefined) sheet.getRange(r + 1, c + 1).setValue(body[h]);
         });
         return jsonOut({ status: 'success' });
       }
@@ -233,6 +327,7 @@ function doPost(e) {
   if (action === 'delete' && body.id) {
     for (let r = rows.length - 1; r >= 1; r--) {
       if (String(rows[r][idIdx]) === String(body.id)) {
+        if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
         sheet.deleteRow(r + 1);
         return jsonOut({ status: 'success' });
       }
