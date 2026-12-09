@@ -8,8 +8,9 @@
  * Setup / Update Steps:
  * 1. Open your Google Sheet -> Extensions -> Apps Script
  * 2. Paste this full code and Save
- * 3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy
- *    (Execute as: Me, Who has access: Anyone — click "Authorize" for Google Drive when prompted)
+ * 3. Click "Run" once on `authorizeDrive` at the top -> Review Permissions -> Allow
+ * 4. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy
+ *    (Execute as: Me, Who has access: Anyone)
  */
 
 const SHEET_NAME = 'Students';
@@ -19,6 +20,16 @@ const ITIS_SHEET = 'ITIColleges';
 const DRIVE_ROOT_FOLDER = 'Punjab ITI Portal Photos';
 const DRIVE_STUDENT_FOLDER = 'Student Profiles';
 const DRIVE_HIGHLIGHT_FOLDER = 'Portal Highlights';
+
+/** Run this function once in the Apps Script Editor to authorize Google Drive access. */
+function authorizeDrive() {
+  getOrCreateDriveSubfolder(DRIVE_STUDENT_FOLDER);
+  getOrCreateDriveSubfolder(DRIVE_HIGHLIGHT_FOLDER);
+  getOrCreateSheet(SHEET_NAME, HEADERS);
+  getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+  getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
+  Logger.log('Authorized Sheets & Google Drive successfully!');
+}
 
 const HEADERS = [
   'id', 'timestamp', 'state', 'district', 'itiCode', 'itiName', 'itiType',
@@ -85,30 +96,45 @@ function extractDriveFileId(url) {
 
 function saveImageToDrive(imageInput, subFolderName, fileBaseName) {
   const val = String(imageInput || '').trim();
-  if (!val) return { viewUrl: '', driveUrl: '' };
+  if (!val) return { viewUrl: '', driveUrl: '', storage: 'none' };
   if (/^https?:\/\//i.test(val)) {
     const existingId = extractDriveFileId(val);
     return {
       viewUrl: val,
-      driveUrl: existingId ? ('https://drive.google.com/file/d/' + existingId + '/view') : val
+      driveUrl: existingId ? ('https://drive.google.com/file/d/' + existingId + '/view') : val,
+      storage: 'url'
     };
   }
   const match = val.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) return { viewUrl: val.slice(0, 49000), driveUrl: '' };
+  if (!match) return { viewUrl: val.slice(0, 49000), driveUrl: '', storage: 'sheet' };
 
-  const mimeType = match[1];
-  const ext = mimeType.indexOf('png') !== -1 ? 'png' : 'jpg';
-  const bytes = Utilities.base64Decode(match[2]);
-  const safeName = String(fileBaseName || 'photo').replace(/[^\w.-]+/g, '_') + '.' + ext;
-  const folder = getOrCreateDriveSubfolder(subFolderName);
-  const file = folder.createFile(Utilities.newBlob(bytes, mimeType, safeName));
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  const fileId = file.getId();
-  const maxWidth = subFolderName === DRIVE_HIGHLIGHT_FOLDER ? 1200 : 800;
-  return {
-    viewUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + maxWidth,
-    driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view'
-  };
+  try {
+    const mimeType = match[1];
+    const ext = mimeType.indexOf('png') !== -1 ? 'png' : 'jpg';
+    const bytes = Utilities.base64Decode(match[2]);
+    const safeName = String(fileBaseName || 'photo').replace(/[^\w.-]+/g, '_') + '.' + ext;
+    const folder = getOrCreateDriveSubfolder(subFolderName);
+    const file = folder.createFile(Utilities.newBlob(bytes, mimeType, safeName));
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      try { file.setSharing(DriveApp.Access.ANYONE, DriveApp.Permission.VIEW); } catch (e2) {}
+    }
+    const fileId = file.getId();
+    const maxWidth = subFolderName === DRIVE_HIGHLIGHT_FOLDER ? 1200 : 800;
+    return {
+      viewUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + maxWidth,
+      driveUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
+      storage: 'drive'
+    };
+  } catch (driveErr) {
+    if (val.length <= 49000) {
+      return { viewUrl: val, driveUrl: '', storage: 'sheet', driveError: String(driveErr) };
+    }
+    const err = new Error('DRIVE_AUTH_REQUIRED: ' + driveErr.message);
+    err.code = 'DRIVE_AUTH_REQUIRED';
+    throw err;
+  }
 }
 
 function trashDriveFileByUrl(url) {
@@ -130,212 +156,225 @@ function sheetRowsToObjects(sheet, reverseOrder) {
 }
 
 function doGet(e) {
-  const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : 'list';
+  try {
+    const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : 'list';
 
-  if (action === 'listHighlights') {
-    const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
-    return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
-  }
+    if (action === 'listHighlights') {
+      const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+      return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
+    }
 
-  if (action === 'listItis') {
-    const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
-    return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
-  }
+    if (action === 'listItis') {
+      const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
+      return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
+    }
 
-  if (action === 'getFileData') {
-    const fileId = extractDriveFileId((e && e.parameter && (e.parameter.id || e.parameter.url)) || '');
-    if (!fileId) return jsonOut({ status: 'error', message: 'Missing file id' });
-    try {
+    if (action === 'getFileData') {
+      const fileId = extractDriveFileId((e && e.parameter && (e.parameter.id || e.parameter.url)) || '');
+      if (!fileId) return jsonOut({ status: 'error', message: 'Missing file id' });
       const blob = DriveApp.getFileById(fileId).getBlob();
       const dataUrl = 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes());
       return jsonOut({ status: 'success', dataUrl });
-    } catch (err) {
-      return jsonOut({ status: 'error', message: String(err) });
     }
-  }
 
-  const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
-  return jsonOut(sheetRowsToObjects(sheet, true));
+    const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
+    return jsonOut(sheetRowsToObjects(sheet, true));
+  } catch (err) {
+    return jsonOut({ status: 'error', message: err.message || String(err) });
+  }
 }
 
 function doPost(e) {
-  const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
-  const action = body.action || 'create';
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    const action = body.action || 'create';
 
-  // ── PORTAL HIGHLIGHTS ACTIONS ─────────────────────────────────
-  if (action === 'createHighlight' || action === 'createHighlights') {
-    const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
-    const items = Array.isArray(body.items) ? body.items : [body];
-    const ts = new Date().toISOString();
-    items.forEach(it => {
-      if (!it || !it.imageBase64) return;
-      const id = 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase();
-      const title = String(it.title || 'Campus Highlight').trim();
-      const driveSaved = saveImageToDrive(it.imageBase64, DRIVE_HIGHLIGHT_FOLDER, id + '_' + title);
-      const rec = {
-        id,
-        title,
-        category: String(it.category || 'Group Photo').trim(),
-        itiName: String(it.itiName || '').trim(),
-        district: String(it.district || '').trim().toUpperCase(),
-        caption: String(it.caption || '').trim(),
-        imageBase64: driveSaved.viewUrl,
-        driveUrl: driveSaved.driveUrl,
-        createdAt: ts
-      };
-      sheet.appendRow(HIGHLIGHT_HEADERS.map(h => rec[h] || ''));
-    });
-    return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
-  }
+    // ── PORTAL HIGHLIGHTS ACTIONS ─────────────────────────────────
+    if (action === 'createHighlight' || action === 'createHighlights') {
+      const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+      const items = Array.isArray(body.items) ? body.items : [body];
+      const ts = new Date().toISOString();
+      let storageMode = 'drive';
+      items.forEach(it => {
+        if (!it || !it.imageBase64) return;
+        const id = 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+        const title = String(it.title || 'Campus Highlight').trim();
+        const driveSaved = saveImageToDrive(it.imageBase64, DRIVE_HIGHLIGHT_FOLDER, id + '_' + title);
+        if (driveSaved.storage === 'sheet') storageMode = 'sheet';
+        const rec = {
+          id,
+          title,
+          category: String(it.category || 'Group Photo').trim(),
+          itiName: String(it.itiName || '').trim(),
+          district: String(it.district || '').trim().toUpperCase(),
+          caption: String(it.caption || '').trim(),
+          imageBase64: driveSaved.viewUrl,
+          driveUrl: driveSaved.driveUrl,
+          createdAt: ts
+        };
+        sheet.appendRow(HIGHLIGHT_HEADERS.map(h => rec[h] || ''));
+      });
+      return jsonOut({ status: 'success', storage: storageMode, highlights: sheetRowsToObjects(sheet, true) });
+    }
 
-  if (action === 'updateHighlight' && body.id) {
-    const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
-    const rows = sheet.getDataRange().getValues();
-    const headers = rows[0].map(String);
-    const idIdx = headers.indexOf('id');
-    const imgIdx = headers.indexOf('imageBase64');
-    const driveIdx = headers.indexOf('driveUrl');
-    for (let r = 1; r < rows.length; r++) {
-      if (String(rows[r][idIdx]) === String(body.id)) {
-        if (body.imageBase64 && String(body.imageBase64).indexOf('data:image/') === 0) {
-          if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
-          const saved = saveImageToDrive(body.imageBase64, DRIVE_HIGHLIGHT_FOLDER, String(body.id) + '_' + String(body.title || 'Highlight'));
-          body.imageBase64 = saved.viewUrl;
-          if (driveIdx !== -1) body.driveUrl = saved.driveUrl;
-        }
-        headers.forEach((h, c) => {
-          if (h !== 'id' && h !== 'createdAt' && body[h] !== undefined) {
-            sheet.getRange(r + 1, c + 1).setValue(body[h]);
+    if (action === 'updateHighlight' && body.id) {
+      const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+      const rows = sheet.getDataRange().getValues();
+      const headers = rows[0].map(String);
+      const idIdx = headers.indexOf('id');
+      const imgIdx = headers.indexOf('imageBase64');
+      const driveIdx = headers.indexOf('driveUrl');
+      let storageMode = 'drive';
+      for (let r = 1; r < rows.length; r++) {
+        if (String(rows[r][idIdx]) === String(body.id)) {
+          if (body.imageBase64 && String(body.imageBase64).indexOf('data:image/') === 0) {
+            if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
+            const saved = saveImageToDrive(body.imageBase64, DRIVE_HIGHLIGHT_FOLDER, String(body.id) + '_' + String(body.title || 'Highlight'));
+            storageMode = saved.storage;
+            body.imageBase64 = saved.viewUrl;
+            if (driveIdx !== -1) body.driveUrl = saved.driveUrl;
           }
-        });
-        return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
+          headers.forEach((h, c) => {
+            if (h !== 'id' && h !== 'createdAt' && body[h] !== undefined) {
+              sheet.getRange(r + 1, c + 1).setValue(body[h]);
+            }
+          });
+          return jsonOut({ status: 'success', storage: storageMode, highlights: sheetRowsToObjects(sheet, true) });
+        }
       }
+      return jsonOut({ status: 'error', message: 'Highlight not found' });
     }
-    return jsonOut({ status: 'error', message: 'Highlight not found' });
-  }
 
-  if (action === 'deleteHighlight' && body.id) {
-    const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
-    const rows = sheet.getDataRange().getValues();
-    const headers = rows[0].map(String);
-    const idIdx = headers.indexOf('id');
-    const imgIdx = headers.indexOf('imageBase64');
-    for (let r = rows.length - 1; r >= 1; r--) {
-      if (String(rows[r][idIdx]) === String(body.id)) {
-        if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
-        sheet.deleteRow(r + 1);
-        return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
+    if (action === 'deleteHighlight' && body.id) {
+      const sheet = getOrCreateSheet(HIGHLIGHTS_SHEET, HIGHLIGHT_HEADERS);
+      const rows = sheet.getDataRange().getValues();
+      const headers = rows[0].map(String);
+      const idIdx = headers.indexOf('id');
+      const imgIdx = headers.indexOf('imageBase64');
+      for (let r = rows.length - 1; r >= 1; r--) {
+        if (String(rows[r][idIdx]) === String(body.id)) {
+          if (imgIdx !== -1 && rows[r][imgIdx]) trashDriveFileByUrl(rows[r][imgIdx]);
+          sheet.deleteRow(r + 1);
+          return jsonOut({ status: 'success', highlights: sheetRowsToObjects(sheet, true) });
+        }
       }
+      return jsonOut({ status: 'error', message: 'Highlight not found' });
     }
-    return jsonOut({ status: 'error', message: 'Highlight not found' });
-  }
 
-  // ── ITI COLLEGES ACTIONS ──────────────────────────────────────
-  if (action === 'saveItis') {
-    const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
-    if (body.reset) {
-      if (sheet.getLastRow() > 1) sheet.deleteRows(2, sheet.getLastRow() - 1);
-      DEFAULT_ITIS.forEach(r => sheet.appendRow(r));
-      return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
-    }
-    if (body.replace && sheet.getLastRow() > 1) {
-      sheet.deleteRows(2, sheet.getLastRow() - 1);
-    }
-    const existing = sheetRowsToObjects(sheet, false);
-    const seen = {};
-    existing.forEach(x => {
-      seen[String(x.district).toUpperCase() + '||' + String(x.itiName).toLowerCase()] = true;
-    });
-    const list = Array.isArray(body.colleges) ? body.colleges : [];
-    list.forEach(c => {
-      const dist = String(c.district || '').trim().toUpperCase();
-      const name = String(c.itiName || '').trim();
-      const type = String(c.itiType || 'Govt. ITI').trim() || 'Govt. ITI';
-      if (!dist || !name) return;
-      const key = dist + '||' + name.toLowerCase();
-      if (seen[key]) return;
-      seen[key] = true;
-      sheet.appendRow([String(Date.now() + Math.floor(Math.random() * 1000)), dist, name, type]);
-    });
-    return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
-  }
-
-  if (action === 'deleteIti') {
-    const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
-    const rows = sheet.getDataRange().getValues();
-    const headers = rows[0].map(String);
-    const idIdx = headers.indexOf('id');
-    const distIdx = headers.indexOf('district');
-    const nameIdx = headers.indexOf('itiName');
-    for (let r = rows.length - 1; r >= 1; r--) {
-      const matchId = body.id && String(rows[r][idIdx]) === String(body.id);
-      const matchName = body.itiName && String(rows[r][nameIdx]).toLowerCase() === String(body.itiName).toLowerCase()
-        && (!body.district || String(rows[r][distIdx]).toUpperCase() === String(body.district).toUpperCase());
-      if (matchId || matchName) {
-        sheet.deleteRow(r + 1);
+    // ── ITI COLLEGES ACTIONS ──────────────────────────────────────
+    if (action === 'saveItis') {
+      const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
+      if (body.reset) {
+        if (sheet.getLastRow() > 1) sheet.deleteRows(2, sheet.getLastRow() - 1);
+        DEFAULT_ITIS.forEach(r => sheet.appendRow(r));
         return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
       }
+      if (body.replace && sheet.getLastRow() > 1) {
+        sheet.deleteRows(2, sheet.getLastRow() - 1);
+      }
+      const existing = sheetRowsToObjects(sheet, false);
+      const seen = {};
+      existing.forEach(x => {
+        seen[String(x.district).toUpperCase() + '||' + String(x.itiName).toLowerCase()] = true;
+      });
+      const list = Array.isArray(body.colleges) ? body.colleges : [];
+      list.forEach(c => {
+        const dist = String(c.district || '').trim().toUpperCase();
+        const name = String(c.itiName || '').trim();
+        const type = String(c.itiType || 'Govt. ITI').trim() || 'Govt. ITI';
+        if (!dist || !name) return;
+        const key = dist + '||' + name.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = true;
+        sheet.appendRow([String(Date.now() + Math.floor(Math.random() * 1000)), dist, name, type]);
+      });
+      return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
     }
-    return jsonOut({ status: 'error', message: 'College not found' });
-  }
 
-  // ── STUDENTS ACTIONS ──────────────────────────────────────────
-  const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
-
-  if (action === 'create') {
-    const id = 'ITI-PB-' + Math.floor(100000 + Math.random() * 900000);
-    const ts = new Date().toISOString();
-    const record = { id, timestamp: ts, state: 'PUNJAB', ...body };
-    if (record.photoBase64) {
-      const saved = saveImageToDrive(record.photoBase64, DRIVE_STUDENT_FOLDER, id + '_' + String(record.name || 'Student'));
-      record.photoBase64 = saved.viewUrl;
-      record.photoDriveUrl = saved.driveUrl;
-    }
-    sheet.appendRow(HEADERS.map(h => record[h] || ''));
-    return jsonOut({ status: 'success', id, student: record });
-  }
-
-  const rows = sheet.getDataRange().getValues();
-  const headers = rows[0].map(String);
-  const idIdx = headers.indexOf('id');
-  const photoIdx = headers.indexOf('photoBase64');
-  const photoDriveIdx = headers.indexOf('photoDriveUrl');
-
-  if (action === 'update' && body.id) {
-    for (let r = 1; r < rows.length; r++) {
-      if (String(rows[r][idIdx]) === String(body.id)) {
-        if (body.photoBase64 !== undefined) {
-          if (String(body.photoBase64).indexOf('data:image/') === 0) {
-            if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
-            const saved = saveImageToDrive(body.photoBase64, DRIVE_STUDENT_FOLDER, String(body.id) + '_' + String(body.name || 'Student'));
-            body.photoBase64 = saved.viewUrl;
-            if (photoDriveIdx !== -1) body.photoDriveUrl = saved.driveUrl;
-          } else if (body.photoBase64 === '' && photoIdx !== -1 && rows[r][photoIdx]) {
-            trashDriveFileByUrl(rows[r][photoIdx]);
-            if (photoDriveIdx !== -1) body.photoDriveUrl = '';
-          }
+    if (action === 'deleteIti') {
+      const sheet = getOrCreateSheet(ITIS_SHEET, ITI_HEADERS, DEFAULT_ITIS);
+      const rows = sheet.getDataRange().getValues();
+      const headers = rows[0].map(String);
+      const idIdx = headers.indexOf('id');
+      const distIdx = headers.indexOf('district');
+      const nameIdx = headers.indexOf('itiName');
+      for (let r = rows.length - 1; r >= 1; r--) {
+        const matchId = body.id && String(rows[r][idIdx]) === String(body.id);
+        const matchName = body.itiName && String(rows[r][nameIdx]).toLowerCase() === String(body.itiName).toLowerCase()
+          && (!body.district || String(rows[r][distIdx]).toUpperCase() === String(body.district).toUpperCase());
+        if (matchId || matchName) {
+          sheet.deleteRow(r + 1);
+          return jsonOut({ status: 'success', itis: sheetRowsToObjects(sheet, false) });
         }
-        headers.forEach((h, c) => {
-          if (body[h] !== undefined) sheet.getRange(r + 1, c + 1).setValue(body[h]);
-        });
-        return jsonOut({ status: 'success' });
       }
+      return jsonOut({ status: 'error', message: 'College not found' });
     }
-    return jsonOut({ status: 'error', message: 'Not found' });
-  }
 
-  if (action === 'delete' && body.id) {
-    for (let r = rows.length - 1; r >= 1; r--) {
-      if (String(rows[r][idIdx]) === String(body.id)) {
-        if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
-        sheet.deleteRow(r + 1);
-        return jsonOut({ status: 'success' });
+    // ── STUDENTS ACTIONS ──────────────────────────────────────────
+    const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
+
+    if (action === 'create') {
+      const id = 'ITI-PB-' + Math.floor(100000 + Math.random() * 900000);
+      const ts = new Date().toISOString();
+      const record = { id, timestamp: ts, state: 'PUNJAB', ...body };
+      if (record.photoBase64) {
+        const saved = saveImageToDrive(record.photoBase64, DRIVE_STUDENT_FOLDER, id + '_' + String(record.name || 'Student'));
+        record.photoBase64 = saved.viewUrl;
+        record.photoDriveUrl = saved.driveUrl;
       }
+      sheet.appendRow(HEADERS.map(h => record[h] || ''));
+      return jsonOut({ status: 'success', id, student: record });
     }
-    return jsonOut({ status: 'error', message: 'Not found' });
-  }
 
-  return jsonOut({ status: 'error', message: 'Unsupported action' });
+    const rows = sheet.getDataRange().getValues();
+    const headers = rows[0].map(String);
+    const idIdx = headers.indexOf('id');
+    const photoIdx = headers.indexOf('photoBase64');
+    const photoDriveIdx = headers.indexOf('photoDriveUrl');
+
+    if (action === 'update' && body.id) {
+      for (let r = 1; r < rows.length; r++) {
+        if (String(rows[r][idIdx]) === String(body.id)) {
+          if (body.photoBase64 !== undefined) {
+            if (String(body.photoBase64).indexOf('data:image/') === 0) {
+              if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
+              const saved = saveImageToDrive(body.photoBase64, DRIVE_STUDENT_FOLDER, String(body.id) + '_' + String(body.name || 'Student'));
+              body.photoBase64 = saved.viewUrl;
+              if (photoDriveIdx !== -1) body.photoDriveUrl = saved.driveUrl;
+            } else if (body.photoBase64 === '' && photoIdx !== -1 && rows[r][photoIdx]) {
+              trashDriveFileByUrl(rows[r][photoIdx]);
+              if (photoDriveIdx !== -1) body.photoDriveUrl = '';
+            }
+          }
+          headers.forEach((h, c) => {
+            if (body[h] !== undefined) sheet.getRange(r + 1, c + 1).setValue(body[h]);
+          });
+          return jsonOut({ status: 'success' });
+        }
+      }
+      return jsonOut({ status: 'error', message: 'Not found' });
+    }
+
+    if (action === 'delete' && body.id) {
+      for (let r = rows.length - 1; r >= 1; r--) {
+        if (String(rows[r][idIdx]) === String(body.id)) {
+          if (photoIdx !== -1 && rows[r][photoIdx]) trashDriveFileByUrl(rows[r][photoIdx]);
+          sheet.deleteRow(r + 1);
+          return jsonOut({ status: 'success' });
+        }
+      }
+      return jsonOut({ status: 'error', message: 'Not found' });
+    }
+
+    return jsonOut({ status: 'error', message: 'Unsupported action' });
+  } catch (err) {
+    const msg = err.message || String(err);
+    return jsonOut({
+      status: 'error',
+      driveAuthRequired: msg.indexOf('DRIVE_AUTH_REQUIRED') !== -1 || msg.indexOf('DriveApp') !== -1,
+      message: msg
+    });
+  }
 }
 
 function jsonOut(obj) {

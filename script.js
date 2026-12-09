@@ -267,20 +267,66 @@ async function fetchStudents(forceRefresh = false) {
   }
 }
 
+async function gasPostJson(base, body) {
+  const res = await fetch(base, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(body)
+  });
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    const needsDrive = /DriveApp|permission|Authorization/i.test(clean);
+    return {
+      status: 'error',
+      driveAuthRequired: needsDrive,
+      message: needsDrive
+        ? 'Google Drive access is not authorized yet in Apps Script (run authorizeDrive once).'
+        : 'Cloud Apps Script returned a non-JSON response.'
+    };
+  }
+}
+
 async function createStudentRecord(payload) {
   const base = getApiBase();
   if (!_usingLocalFallback || base) {
     try {
       const isGas = isCloudGas(base);
       const sendPayload = { ...payload };
-      if (isGas && sendPayload.photoBase64) {
-        sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 900000);
+      if (isGas) {
+        if (sendPayload.photoBase64) {
+          sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 450000);
+        }
+        let json;
+        try {
+          json = await gasPostJson(base, { action: 'create', ...sendPayload });
+        } catch (netErr) {
+          json = { status: 'error', driveAuthRequired: true, message: netErr.message };
+        }
+        if (json.status !== 'success' && sendPayload.photoBase64) {
+          // Fallback cleanly to compact cell-sized photo or text-only so student registration is never lost
+          const compactPayload = { ...sendPayload, photoBase64: await fitDataUrlUnderLimit(sendPayload.photoBase64, 38000) };
+          try { json = await gasPostJson(base, { action: 'create', ...compactPayload }); } catch (e2) {}
+          if (!json || json.status !== 'success') {
+            json = await gasPostJson(base, { action: 'create', ...sendPayload, photoBase64: '' });
+          } else {
+            Object.assign(sendPayload, compactPayload);
+          }
+        }
+        if (json && json.status === 'success') {
+          const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...sendPayload };
+          allStudents.unshift(student);
+          return student;
+        }
+        throw new Error((json && json.message) || 'Failed to save student');
       }
-      const url = isGas ? base : `${base}/api/students`;
-      const res = await fetch(url, {
+
+      const res = await fetch(`${base}/api/students`, {
         method: 'POST',
-        headers: isGas ? { 'Content-Type': 'text/plain;charset=utf-8' } : { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isGas ? { action: 'create', ...sendPayload } : sendPayload)
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sendPayload)
       });
       const json = await res.json();
       if (res.ok && json.status === 'success') {
@@ -323,10 +369,13 @@ async function updateStudentRecord(id, updates) {
     if (isCloudGas(base)) {
       const sendUpdates = { ...updates };
       if (sendUpdates.photoBase64) {
-        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 900000);
+        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 450000);
       }
-      const res = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'update', id, ...sendUpdates }) });
-      const json = await res.json();
+      let json = await gasPostJson(base, { action: 'update', id, ...sendUpdates });
+      if (json.status !== 'success' && sendUpdates.photoBase64) {
+        sendUpdates.photoBase64 = await fitDataUrlUnderLimit(sendUpdates.photoBase64, 38000);
+        json = await gasPostJson(base, { action: 'update', id, ...sendUpdates });
+      }
       if (json.status !== 'success') throw new Error(json.message || 'Update failed');
       const idx = allStudents.findIndex(s => s.id === id);
       if (idx !== -1) allStudents[idx] = { ...allStudents[idx], ...sendUpdates };
@@ -1970,27 +2019,35 @@ async function handleUploadHighlights() {
     const base = getApiBase();
     const isGas = isCloudGas(base);
     let syncedToCloud = true;
+    let driveFallbackNote = false;
     if (isGas) {
       for (const it of items) {
-        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 1400000);
-      }
-      const res = await fetch(base, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'createHighlights', items })
-      });
-      const json = await res.json();
-      if (json && json.status === 'success' && Array.isArray(json.highlights)) {
-        allHighlights = json.highlights;
-      } else {
-        syncedToCloud = false;
-        const now = new Date().toISOString();
-        const created = items.map(it => ({
-          id: 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase(),
-          ...it,
-          createdAt: now
-        }));
-        allHighlights = [...created, ...allHighlights];
+        it.imageBase64 = await fitDataUrlUnderLimit(it.imageBase64, 450000);
+        let json;
+        try {
+          json = await gasPostJson(base, { action: 'createHighlight', ...it });
+        } catch (netErr) {
+          json = { status: 'error', driveAuthRequired: true, message: netErr.message };
+        }
+        if (json.status !== 'success') {
+          // Try compact cell-sized fallback if Google Drive permission is pending
+          const compactImg = await fitDataUrlUnderLimit(it.imageBase64, 38000);
+          try {
+            json = await gasPostJson(base, { action: 'createHighlight', ...it, imageBase64: compactImg });
+            if (json && json.status === 'success') driveFallbackNote = true;
+          } catch (e2) {}
+        }
+        if (json && json.status === 'success' && Array.isArray(json.highlights)) {
+          allHighlights = json.highlights;
+        } else {
+          syncedToCloud = false;
+          const now = new Date().toISOString();
+          allHighlights = [{
+            id: 'HL-' + Math.random().toString(36).slice(2, 10).toUpperCase(),
+            ...it,
+            createdAt: now
+          }, ...allHighlights];
+        }
       }
     } else if (isLocalServer()) {
       const res = await fetch(`${base}/api/highlights`, {
@@ -2018,7 +2075,9 @@ async function handleUploadHighlights() {
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
     if (isGas && !syncedToCloud) {
-      setHighlightSettingsMsg(`⚠️ Saved ${items.length} photo(s) in this browser! Click "📋 Copy Updated Apps Script" & deploy a New Version in Google Apps Script so ALL public visitors see them.`, true);
+      setHighlightSettingsMsg(`⚠️ Google Drive is not authorized yet in Apps Script (saved ${items.length} photo(s) in this browser). Click "📋 Copy Updated Apps Script" -> paste in Apps Script -> click "Run" on authorizeDrive -> Allow -> Deploy New Version.`, true);
+    } else if (isGas && driveFallbackNote) {
+      setHighlightSettingsMsg(`✅ Published ${items.length} photo(s) publicly via Google Sheet! (Tip: Run "authorizeDrive" once in Apps Script & Deploy New Version to save full-res files in Google Drive.)`);
     } else {
       setHighlightSettingsMsg(`✅ Published ${items.length} photo(s) to Portal Highlights!`);
     }
@@ -2192,14 +2251,18 @@ async function saveHighlightEdits() {
     let syncedToCloud = true;
     if (isGas) {
       if (String(payload.imageBase64 || '').startsWith('data:image/')) {
-        payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 1400000);
+        payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 450000);
       }
-      const res = await fetch(base, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'updateHighlight', id, ...payload })
-      });
-      const json = await res.json();
+      let json;
+      try {
+        json = await gasPostJson(base, { action: 'updateHighlight', id, ...payload });
+      } catch (netErr) {
+        json = { status: 'error', driveAuthRequired: true, message: netErr.message };
+      }
+      if (json.status !== 'success' && String(payload.imageBase64 || '').startsWith('data:image/')) {
+        payload.imageBase64 = await fitDataUrlUnderLimit(payload.imageBase64, 38000);
+        try { json = await gasPostJson(base, { action: 'updateHighlight', id, ...payload }); } catch (e2) {}
+      }
       if (json && json.status === 'success' && Array.isArray(json.highlights)) {
         allHighlights = json.highlights;
       } else {
@@ -2223,7 +2286,7 @@ async function saveHighlightEdits() {
     renderHomeHighlights(currentHighlightFilter);
     renderAdminHighlightsGrid();
     if (isGas && !syncedToCloud) {
-      setHighlightSettingsMsg(`⚠️ Updated "${title}" locally! Click "📋 Copy Updated Apps Script" & deploy a New Version in Google Apps Script so public visitors see your edits.`, true);
+      setHighlightSettingsMsg(`⚠️ Google Drive needs authorization in Apps Script (updated "${title}" locally). Click "📋 Copy Updated Apps Script" -> paste -> Run "authorizeDrive" -> Deploy New Version.`, true);
     } else {
       setHighlightSettingsMsg(`✅ Updated highlight "${title}"!`);
     }
@@ -2238,7 +2301,7 @@ async function copyUpdatedAppsScript() {
     if (!res.ok) throw new Error('Could not load google_apps_script.gs');
     const code = await res.text();
     await navigator.clipboard.writeText(code);
-    alert('✅ Copied the updated Google Apps Script code (Google Drive + Sheets)!\n\nNext steps in your Google Sheet:\n1. Extensions -> Apps Script\n2. Select All -> Paste -> Save\n3. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy\n4. Click "Authorize access" -> Allow Google Drive so photos save in your "Punjab ITI Portal Photos" Drive folder!');
+    alert('✅ Copied the updated Google Apps Script code!\n\nIMPORTANT — Do these 4 steps in your Google Sheet:\n1. Extensions -> Apps Script\n2. Select All -> Paste -> Save\n3. Click ▶ Run on "authorizeDrive" at the top -> Review Permissions -> Allow Google Drive!\n4. Deploy -> Manage deployments -> Edit (pencil) -> Version: New version -> Deploy');
   } catch (err) {
     window.open('google_apps_script.gs', '_blank');
   }
