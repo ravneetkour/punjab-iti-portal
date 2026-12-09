@@ -1926,7 +1926,44 @@ function filterHighlights(category, btnEl) {
   renderHomeHighlights(currentHighlightFilter);
 }
 
+function renderHeroPhotoFlow() {
+  const flowEl = document.getElementById('heroPhotoFlow');
+  if (!flowEl) return;
+
+  const photos = (allHighlights || []).filter(h => h && h.imageBase64);
+  let baseTiles = [];
+  if (photos.length) {
+    // Repeat cleanly until at least 8 tiles so marquee tracks stay full edge-to-edge
+    while (baseTiles.length < 8) {
+      photos.forEach(p => { if (baseTiles.length < 12) baseTiles.push(p); });
+    }
+  } else {
+    const placeholders = [
+      { img: 'assets/dte-logo.jpeg', label: 'Deptt. of Tech. Edu. & Indl. Trg.' },
+      { label: '👥 Batch Group Photos', icon: '📸' },
+      { img: 'assets/nielit-logo.jpeg', label: 'NIELIT Collaboration' },
+      { label: '🏫 Classroom Sessions', icon: '🎓' },
+      { label: '💻 Practical Lab Moments', icon: '🖥️' },
+      { label: '🏆 Campus Events & Awards', icon: '✨' }
+    ];
+    baseTiles = [...placeholders, ...placeholders];
+  }
+
+  const renderTile = item => item.imageBase64
+    ? `<div class="hero-flow-tile"><img src="${escapeHtml(item.imageBase64)}" alt="${escapeHtml(item.title || 'Highlight')}"><span class="hero-flow-label">${escapeHtml(item.title || item.category || 'ITI Highlight')}</span></div>`
+    : `<div class="hero-flow-tile"><div class="hero-flow-tile-fallback">${item.img ? `<img src="${escapeHtml(item.img)}" alt="${escapeHtml(item.label)}">` : `<div style="font-size:28px;">${item.icon}</div>`}<span>${escapeHtml(item.label)}</span></div></div>`;
+
+  const row1Html = [...baseTiles, ...baseTiles].map(renderTile).join('');
+  const row2Source = [...baseTiles].reverse();
+  const row2Html = [...row2Source, ...row2Source].map(renderTile).join('');
+
+  flowEl.innerHTML = `
+    <div class="hero-flow-row"><div class="hero-flow-track">${row1Html}</div></div>
+    <div class="hero-flow-row"><div class="hero-flow-track hero-flow-track--reverse">${row2Html}</div></div>`;
+}
+
 function renderHomeHighlights(category = 'ALL') {
+  renderHeroPhotoFlow();
   const grid = document.getElementById('highlightsGrid');
   if (!grid) return;
   const rows = category === 'ALL' ? allHighlights : allHighlights.filter(h => h.category === category);
