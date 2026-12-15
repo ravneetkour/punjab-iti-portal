@@ -26,7 +26,7 @@ const HEADERS = [
   'tradeCode', 'tradeName', 'tradeSector', 'session', 'name', 'fatherName',
   'motherName', 'dob', 'gender', 'category', 'aadhaar', 'prnNo', 'apaarNo',
   'areaType', 'careerGoal', 'mobile', 'email', 'address', 'pinCode',
-  'photoBase64', 'photoDriveUrl'
+  'photoBase64', 'photoDriveUrl', 'submissionDate'
 ];
 
 const HIGHLIGHT_HEADERS = [
@@ -146,6 +146,16 @@ function trashDriveFileByUrl(url) {
   try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e) {}
 }
 
+function formatIstDate(val) {
+  try {
+    const dt = val instanceof Date ? val : (val ? new Date(val) : new Date());
+    if (isNaN(dt.getTime())) return '';
+    return Utilities.formatDate(dt, 'Asia/Kolkata', 'dd-MM-yyyy');
+  } catch (e) {
+    return '';
+  }
+}
+
 function sheetRowsToObjects(sheet, reverseOrder) {
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
@@ -181,7 +191,13 @@ function doGet(e) {
     }
 
     const sheet = getOrCreateSheet(SHEET_NAME, HEADERS);
-    return jsonOut(sheetRowsToObjects(sheet, true));
+    const students = sheetRowsToObjects(sheet, true).map(s => {
+      if (!s.submissionDate && s.timestamp) {
+        s.submissionDate = formatIstDate(s.timestamp);
+      }
+      return s;
+    });
+    return jsonOut(students);
   } catch (err) {
     return jsonOut({ status: 'error', message: err.message || String(err) });
   }
@@ -318,8 +334,10 @@ function doPost(e) {
 
     if (action === 'create') {
       const id = 'ITI-PB-' + Math.floor(100000 + Math.random() * 900000);
-      const ts = new Date().toISOString();
-      const record = { id, timestamp: ts, state: 'PUNJAB', ...body };
+      const now = new Date();
+      const ts = now.toISOString();
+      const submissionDate = String(body.submissionDate || '').trim() || formatIstDate(now);
+      const record = { ...body, id, timestamp: ts, submissionDate, state: 'PUNJAB' };
       if (record.photoBase64) {
         const saved = saveImageToDrive(record.photoBase64, DRIVE_STUDENT_FOLDER, id + '_' + String(record.name || 'Student'));
         record.photoBase64 = saved.viewUrl;

@@ -140,6 +140,95 @@ function formatDobDisplay(dob) {
   return str;
 }
 
+function parseSubmissionDateObj(val) {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  const str = String(val).trim();
+  if (!str) return null;
+  const dmy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (dmy) {
+    const dt = new Date(`${dmy[3]}-${dmy[2]}-${dmy[1]}T00:00:00+05:30`);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    const dt = new Date(`${ymd[1]}-${ymd[2]}-${ymd[3]}T00:00:00+05:30`);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(str);
+  return isNaN(dt.getTime()) ? null : dt;
+}
+
+function formatSubmissionDate(val, withTime = false) {
+  const dt = parseSubmissionDateObj(val);
+  if (!dt) return '—';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    }).formatToParts(dt);
+    const map = {};
+    parts.forEach(p => { map[p.type] = p.value; });
+    const dateStr = `${map.day}-${map.month}-${map.year}`;
+    if (!withTime || /^\d{2}-\d{2}-\d{4}$/.test(String(val).trim())) return dateStr;
+    const timeStr = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    }).format(dt);
+    return `${dateStr}, ${timeStr}`;
+  } catch {
+    return String(val);
+  }
+}
+
+function getStudentSubmissionDate(s) {
+  if (!s) return '—';
+  return formatSubmissionDate(s.submissionDate || s.timestamp || '');
+}
+
+function getStudentSubmissionDateTime(s) {
+  if (!s) return '—';
+  const tsVal = s.timestamp || s.submissionDate || '';
+  const formatted = formatSubmissionDate(tsVal, true);
+  return formatted !== '—' ? formatted : getStudentSubmissionDate(s);
+}
+
+function getSubmissionIsoDateKey(s) {
+  const dt = parseSubmissionDateObj(s?.timestamp || s?.submissionDate || '');
+  if (!dt) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(dt);
+    const map = {};
+    parts.forEach(p => { map[p.type] = p.value; });
+    return `${map.year}-${map.month}-${map.day}`;
+  } catch {
+    return '';
+  }
+}
+
+function normalizeStudentRecord(s) {
+  if (!s || typeof s !== 'object') return s;
+  const subDate = getStudentSubmissionDate(s);
+  return {
+    ...s,
+    submissionDate: subDate === '—' ? '' : subDate
+  };
+}
+
+function updateFormSubmissionDateBadge() {
+  const el = document.getElementById('formSubmissionDate');
+  if (el) el.textContent = formatSubmissionDate(new Date());
+}
+
 function populateDobDropdowns(dayId, monthId, yearId) {
   const dSel = document.getElementById(dayId);
   const mSel = document.getElementById(monthId);
@@ -201,7 +290,7 @@ function getDefaultSeedStudents() {
   let seq = 1;
   slots.forEach(([dist, itiCode, itiName, itiType, gender, count]) => {
     for (let i = 0; i < count; i++) {
-      out.push({
+      out.push(normalizeStudentRecord({
         id: `ITI-PB-${100100 + seq}`,
         timestamp: new Date().toISOString(),
         state: 'PUNJAB',
@@ -230,7 +319,7 @@ function getDefaultSeedStudents() {
         pinCode: '',
         photoBase64: '',
         sigBase64: ''
-      });
+      }));
       seq++;
     }
   });
@@ -248,14 +337,15 @@ async function fetchStudents(forceRefresh = false) {
     if (!res.ok) throw new Error('API error');
     const data = await res.json();
     _usingLocalFallback = false;
-    allStudents = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : []);
+    const rawList = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : []);
+    allStudents = rawList.map(normalizeStudentRecord);
     return allStudents;
   } catch (err) {
     _usingLocalFallback = true;
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
       if (raw) {
-        allStudents = JSON.parse(raw);
+        allStudents = JSON.parse(raw).map(normalizeStudentRecord);
       } else {
         allStudents = getDefaultSeedStudents();
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
@@ -291,10 +381,12 @@ async function gasPostJson(base, body) {
 
 async function createStudentRecord(payload) {
   const base = getApiBase();
+  const nowIso = new Date().toISOString();
+  const submissionDate = payload.submissionDate || formatSubmissionDate(nowIso);
   if (!_usingLocalFallback || base) {
     try {
       const isGas = isCloudGas(base);
-      const sendPayload = { ...payload };
+      const sendPayload = { submissionDate, ...payload };
       if (isGas) {
         if (sendPayload.photoBase64) {
           sendPayload.photoBase64 = await fitDataUrlUnderLimit(sendPayload.photoBase64, 450000);
@@ -316,7 +408,9 @@ async function createStudentRecord(payload) {
           }
         }
         if (json && json.status === 'success') {
-          const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...sendPayload };
+          const student = normalizeStudentRecord(
+            json.student || { id: json.id, timestamp: nowIso, submissionDate, state: 'PUNJAB', ...sendPayload }
+          );
           allStudents.unshift(student);
           return student;
         }
@@ -330,7 +424,9 @@ async function createStudentRecord(payload) {
       });
       const json = await res.json();
       if (res.ok && json.status === 'success') {
-        const student = json.student || { id: json.id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...sendPayload };
+        const student = normalizeStudentRecord(
+          json.student || { id: json.id, timestamp: nowIso, submissionDate, state: 'PUNJAB', ...sendPayload }
+        );
         allStudents.unshift(student);
         return student;
       }
@@ -341,7 +437,7 @@ async function createStudentRecord(payload) {
   }
   // LocalStorage fallback
   const id = `ITI-PB-${Math.floor(100000 + Math.random() * 900000)}`;
-  const created = { id, timestamp: new Date().toISOString(), state: 'PUNJAB', ...payload };
+  const created = normalizeStudentRecord({ id, timestamp: nowIso, submissionDate, state: 'PUNJAB', ...payload });
   allStudents.unshift(created);
   localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allStudents));
   return created;
@@ -405,6 +501,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadItiColleges();
   populateFormDropdowns();
   populateFilterDropdowns();
+  updateFormSubmissionDateBadge();
   initPhotoDropzone();
   attachLiveValidation();
 
@@ -830,13 +927,16 @@ function attachLiveValidation() {
         pinCode: document.getElementById('pinCode').value.trim(),
         address: document.getElementById('address').value.trim(),
         photoBase64,
-        sigBase64: ''
+        sigBase64: '',
+        submissionDate: formatSubmissionDate(new Date())
       };
 
       const created = await createStudentRecord(payload);
       lastCreatedStudent = created;
 
       document.getElementById('successId').textContent = created.id;
+      const successDateEl = document.getElementById('successDate');
+      if (successDateEl) successDateEl.textContent = getStudentSubmissionDateTime(created);
       document.getElementById('successPdfBtn').onclick = () => downloadPDF(created.id, created);
       document.getElementById('successScreen').style.display = 'flex';
       launchConfetti();
@@ -848,6 +948,7 @@ function attachLiveValidation() {
       document.getElementById('customItiWrap').classList.add('d-none');
       stopCamera();
       clearProfilePhoto();
+      updateFormSubmissionDateBadge();
       updateStepProgress(1);
 
       // Refresh dashboards in background
@@ -1216,7 +1317,8 @@ const DIM_LABELS = {
   areaType: 'Area (Rural / Urban)',
   careerGoal: 'Career Goal',
   session: 'Session',
-  itiName: 'ITI Institute'
+  itiName: 'ITI Institute',
+  submissionDate: 'Submission Date'
 };
 
 async function initClassificationView() {
@@ -1234,6 +1336,7 @@ function applyClassification() {
   const area = document.getElementById('cfArea')?.value || '';
   const session = document.getElementById('cfSession')?.value || '';
   const career = document.getElementById('cfCareer')?.value || '';
+  const subDate = document.getElementById('cfSubmissionDate')?.value || '';
 
   filteredStudents = allStudents.filter(s => {
     if (dist && s.district !== dist) return false;
@@ -1244,8 +1347,9 @@ function applyClassification() {
     if (area && s.areaType !== area) return false;
     if (session && s.session !== session) return false;
     if (career && s.careerGoal !== career) return false;
+    if (subDate && getSubmissionIsoDateKey(s) !== subDate) return false;
     if (q) {
-      const hay = `${s.id} ${s.name} ${s.fatherName} ${s.aadhaar} ${s.prnNo} ${s.apaarNo} ${s.mobile} ${s.district} ${s.itiName} ${s.tradeName} ${s.tradeCode}`.toLowerCase();
+      const hay = `${s.id} ${s.submissionDate} ${s.name} ${s.fatherName} ${s.aadhaar} ${s.prnNo} ${s.apaarNo} ${s.mobile} ${s.district} ${s.itiName} ${s.tradeName} ${s.tradeCode}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1273,7 +1377,7 @@ function applyClassification() {
 }
 
 function resetClassificationFilters() {
-  ['cfSearch', 'cfDistrict', 'cfTrade', 'cfItiType', 'cfCategory', 'cfGender', 'cfArea', 'cfSession', 'cfCareer'].forEach(id => {
+  ['cfSearch', 'cfDistrict', 'cfTrade', 'cfItiType', 'cfCategory', 'cfGender', 'cfArea', 'cfSession', 'cfCareer', 'cfSubmissionDate'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -1409,15 +1513,18 @@ function renderMatrixView() {
 function renderFilteredListView() {
   const tbody = document.getElementById('classifyListBody');
   if (!filteredStudents.length) {
-    tbody.innerHTML = '<tr><td colspan="10" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
     return;
   }
   tbody.innerHTML = filteredStudents.map((s, idx) => {
     const shownMob = adminToken ? escapeHtml(s.mobile || '—') : escapeHtml(maskMobile(s.mobile));
+    const subDate = escapeHtml(getStudentSubmissionDate(s));
+    const subDateTime = escapeHtml(getStudentSubmissionDateTime(s));
     return `
     <tr>
       <td>${idx + 1}</td>
       <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
+      <td title="${subDateTime}" style="white-space:nowrap;">${subDate}</td>
       <td><strong>${escapeHtml(s.name)}</strong><br><small class="text-muted">S/o ${escapeHtml(s.fatherName)}</small></td>
       <td>${escapeHtml(s.district)}</td>
       <td style="max-width:190px;">${escapeHtml(s.itiName)}<br><small class="text-muted">${escapeHtml(s.itiType)}</small></td>
@@ -1436,9 +1543,9 @@ function renderFilteredListView() {
 // ── EXPORTS (EXCEL & CSV) ───────────────────────────────────────
 function studentRowsForSheet(arr) {
   return [
-    ['ID', 'District', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
+    ['ID', 'Submission Date', 'District', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
     ...arr.map(s => [
-      s.id, s.district, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
+      s.id, getStudentSubmissionDate(s), s.district, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
       s.name, s.fatherName, s.motherName, formatDobDisplay(s.dob), s.gender, s.category,
       s.aadhaar, s.prnNo, s.apaarNo, s.areaType, s.careerGoal, s.mobile, s.email, s.address, s.pinCode
     ])
@@ -1610,12 +1717,21 @@ async function renderAdminTable() {
   await fetchStudents();
   const dist = document.getElementById('adminDistrictFilter')?.value || 'ALL';
   const trade = document.getElementById('adminTradeFilter')?.value || 'ALL';
-  const rows = allStudents.filter(s => (dist === 'ALL' || s.district === dist) && (trade === 'ALL' || s.tradeName === trade));
+  const dateFilter = document.getElementById('adminDateFilter')?.value || '';
+  const rows = allStudents.filter(s =>
+    (dist === 'ALL' || s.district === dist) &&
+    (trade === 'ALL' || s.tradeName === trade) &&
+    (!dateFilter || getSubmissionIsoDateKey(s) === dateFilter)
+  );
 
-  document.getElementById('adminTableBody').innerHTML = rows.map((s, idx) => `
+  document.getElementById('adminTableBody').innerHTML = rows.map((s, idx) => {
+    const subDate = escapeHtml(getStudentSubmissionDate(s));
+    const subDateTime = escapeHtml(getStudentSubmissionDateTime(s));
+    return `
     <tr>
       <td style="text-align:center;">${idx + 1}</td>
       <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
+      <td title="${subDateTime}" style="white-space:nowrap;">${subDate}</td>
       <td><strong>${escapeHtml(s.name)}</strong></td>
       <td>${escapeHtml(s.district)}</td>
       <td style="max-width:190px;">${escapeHtml(s.itiName)}</td>
@@ -1628,7 +1744,8 @@ async function renderAdminTable() {
         <button class="btn-pdf" onclick="downloadPDF('${escapeHtml(s.id)}')">📄 PDF</button>
         <button class="btn-del" onclick="handleDeleteStudent('${escapeHtml(s.id)}')">🗑</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="9" class="text-center py-4 text-muted">No student records found.</td></tr>';
+    </tr>`;
+  }).join('') || '<tr><td colspan="10" class="text-center py-4 text-muted">No student records found.</td></tr>';
 }
 
 function loadAdminSettingsView() {
@@ -2604,7 +2721,10 @@ function viewStudentModal(id) {
     <div class="d-flex align-items-center gap-3 mb-3 pb-3" style="border-bottom:2px dashed rgba(24,24,27,0.2);">
       ${avatarHtml}
       <div>
-        <div class="mb-1"><span class="id-badge">${escapeHtml(s.id)}</span></div>
+        <div class="mb-1 d-flex align-items-center gap-2 flex-wrap">
+          <span class="id-badge">${escapeHtml(s.id)}</span>
+          <span class="badge bg-primary-subtle text-primary border border-primary-subtle">📅 Submitted: ${escapeHtml(getStudentSubmissionDateTime(s))}</span>
+        </div>
         <h5 class="mb-0 fw-bold">${escapeHtml(s.name)}</h5>
         <div class="small text-muted fw-bold">${escapeHtml(s.tradeName)} · ${escapeHtml(s.session || '—')}</div>
         ${(adminToken && s.photoDriveUrl) ? `<a href="${escapeHtml(s.photoDriveUrl)}" target="_blank" rel="noopener noreferrer" class="small fw-semibold text-primary text-decoration-none">↗ Open Photo in Google Drive</a>` : ''}
@@ -2755,6 +2875,7 @@ async function downloadPDF(id, directRecord = null) {
   };
 
   setText('pdfId', item.id);
+  setText('pdfSubmissionDate', getStudentSubmissionDate(item));
   setText('pdfSession', item.session || '—');
   setText('pdfDistrict', item.district);
   setText('pdfName', item.name);

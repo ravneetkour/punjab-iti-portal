@@ -13,7 +13,7 @@ import random
 import secrets
 import sqlite3
 import string
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -22,6 +22,20 @@ DB_PATH = os.path.join(BASE_DIR, "iti_students.db")
 PORT = int(os.environ.get("PORT", 8080))
 HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
 ADMIN_TOKENS = set()
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def format_ist_date(ts_str=None):
+    """Formats an ISO timestamp (or current time) as DD-MM-YYYY in IST."""
+    try:
+        if ts_str:
+            dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(IST).strftime("%d-%m-%Y")
+    except Exception:
+        pass
+    return datetime.now(IST).strftime("%d-%m-%Y")
 
 
 def hash_password(password, salt=None):
@@ -86,12 +100,13 @@ def init_db():
                 address TEXT NOT NULL,
                 pinCode TEXT DEFAULT '',
                 photoBase64 TEXT DEFAULT '',
-                sigBase64 TEXT DEFAULT ''
+                sigBase64 TEXT DEFAULT '',
+                submissionDate TEXT DEFAULT ''
             )
             """
         )
         # Ensure columns exist on existing DBs
-        for col in ("prnNo", "apaarNo"):
+        for col in ("prnNo", "apaarNo", "submissionDate"):
             try:
                 conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT DEFAULT ''")
             except sqlite3.OperationalError:
@@ -199,6 +214,7 @@ def seed_sample_students(conn):
     ]
 
     now = datetime.now(timezone.utc).isoformat()
+    sub_date = format_ist_date(now)
     used_ids = set()
     seq = 1
     for district, iti_code, iti_name, iti_type, default_gender, count in user_iti_slots:
@@ -213,13 +229,13 @@ def seed_sample_students(conn):
                     tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                     rollNo, name, fatherName, motherName, dob, gender, category,
                     qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                    mobile, email, address, pinCode, photoBase64, sigBase64
-                ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, 'COPA', 'Computer Operator & Programming Assistant (COPA)', 'IT & Computing', '2025-26', '', '', '', ?, 'Pending Father Name', '', '01-01-2005', ?, 'General', '', '', 'Rural', 'Job Placement', ?, '', '', '9000000000', '', ?, '', '', '')
+                    mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
+                ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, 'COPA', 'Computer Operator & Programming Assistant (COPA)', 'IT & Computing', '2025-26', '', '', '', ?, 'Pending Father Name', '', '01-01-2005', ?, 'General', '', '', 'Rural', 'Job Placement', ?, '', '', '9000000000', '', ?, '', '', '', ?)
                 """,
                 (
                     sid, now, district, iti_code, iti_name, iti_type,
                     student_name, default_gender, f"99990000{seq:04d}",
-                    f"{iti_name}, Dist. {district.title()}, Punjab"
+                    f"{iti_name}, Dist. {district.title()}, Punjab", sub_date
                 ),
             )
             seq += 1
@@ -291,6 +307,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 data = []
                 for r in rows:
                     d = dict(r)
+                    if not d.get("submissionDate") and d.get("timestamp"):
+                        d["submissionDate"] = format_ist_date(d["timestamp"])
                     if not is_admin:
                         # Mask sensitive identifiers for public visitors
                         aa = str(d.get("aadhaar") or "")
@@ -427,6 +445,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 existing = {r[0] for r in conn.execute("SELECT id FROM students").fetchall()}
                 sid = generate_id(existing)
                 ts = datetime.now(timezone.utc).isoformat()
+                sub_date = str(body.get("submissionDate", "")).strip() or format_ist_date(ts)
                 conn.execute(
                     """
                     INSERT INTO students (
@@ -434,8 +453,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                         tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                         rollNo, name, fatherName, motherName, dob, gender, category,
                         qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                        mobile, email, address, pinCode, photoBase64, sigBase64
-                    ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
+                    ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sid, ts,
@@ -464,6 +483,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                         str(body.get("pinCode", "")).strip(),
                         str(body.get("photoBase64", "")),
                         str(body.get("sigBase64", "")),
+                        sub_date,
                     ),
                 )
                 conn.commit()
@@ -487,6 +507,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                     if sid in existing:
                         sid = generate_id(existing)
                     existing.add(sid)
+                    rec_ts = rec.get("timestamp", ts)
+                    rec_sub_date = str(rec.get("submissionDate") or "").strip() or format_ist_date(rec_ts)
                     conn.execute(
                         """
                         INSERT INTO students (
@@ -494,11 +516,11 @@ class PortalHandler(SimpleHTTPRequestHandler):
                             tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                             rollNo, name, fatherName, motherName, dob, gender, category,
                             qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                            mobile, email, address, pinCode, photoBase64, sigBase64
-                        ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')
+                            mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
+                        ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
                         """,
                         (
-                            sid, rec.get("timestamp", ts),
+                            sid, rec_ts,
                             str(rec.get("district", "")).strip().upper(),
                             str(rec.get("itiCode", "")).strip(),
                             str(rec.get("itiName", "Govt. ITI")).strip(),
@@ -522,6 +544,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                             str(rec.get("email", "")).strip(),
                             str(rec.get("address", "")).strip(),
                             str(rec.get("pinCode", "")).strip(),
+                            rec_sub_date,
                         ),
                     )
                     inserted += 1

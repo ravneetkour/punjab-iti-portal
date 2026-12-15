@@ -588,6 +588,10 @@
 
               <!-- SUBMIT -->
               <div>
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 px-3 py-2 rounded-3" style="background:#eff6ff; border:1px solid #bfdbfe; font-size:13px; color:#1e3a8a;">
+                  <span>📅 <strong>Submission Date (Auto-Recorded):</strong> <span id="formSubmissionDate" class="fw-bold">—</span></span>
+                  <span class="text-muted" style="font-size:12px;">Recorded automatically when submitted online</span>
+                </div>
                 <div class="validation-banner" id="validationBanner">
                   <span>🚫</span>
                   <span id="validationBannerMsg">Please fix the highlighted fields before submitting.</span>
@@ -676,7 +680,7 @@
                   <option value="2026-27">2026-27</option>
                 </select>
               </div>
-              <div class="col-md-4">
+              <div class="col-md-2">
                 <select class="form-select form-select-sm" id="cfCareer" onchange="applyClassification()">
                   <option value="">All Career Goals</option>
                   <option value="Job Placement">Job Placement</option>
@@ -684,6 +688,9 @@
                   <option value="Self-Employment">Self-Employment</option>
                   <option value="Higher Studies">Higher Studies</option>
                 </select>
+              </div>
+              <div class="col-md-2">
+                <input type="date" class="form-control form-control-sm" id="cfSubmissionDate" title="Filter by Submission Date" aria-label="Filter by Submission Date" onchange="applyClassification()">
               </div>
               <div class="col-md-2 d-grid">
                 <button type="button" class="btn-reset-cf" onclick="resetClassificationFilters()">✕ Reset All</button>
@@ -726,6 +733,7 @@
                 <button class="dim-pill" data-dim="areaType" onclick="setGroupDim('areaType')">🌾 Rural/Urban</button>
                 <button class="dim-pill" data-dim="careerGoal" onclick="setGroupDim('careerGoal')">💼 Career Goal</button>
                 <button class="dim-pill" data-dim="session" onclick="setGroupDim('session')">📅 Session</button>
+                <button class="dim-pill" data-dim="submissionDate" onclick="setGroupDim('submissionDate')">🗓️ Submission Date</button>
                 <button class="dim-pill" data-dim="itiName" onclick="setGroupDim('itiName')">🏫 ITI Institute</button>
               </div>
 
@@ -769,6 +777,7 @@
                     <option value="itiType">ITI Type</option>
                     <option value="category">Social Category</option>
                     <option value="careerGoal">Career Goal</option>
+                    <option value="submissionDate">Submission Date</option>
                   </select>
                 </div>
                 <div class="col-md-4">
@@ -780,6 +789,7 @@
                     <option value="itiType">ITI Type</option>
                     <option value="careerGoal">Career Goal</option>
                     <option value="tradeCode">Trade Code</option>
+                    <option value="submissionDate">Submission Date</option>
                   </select>
                 </div>
                 <div class="col-md-4 text-md-end">
@@ -804,6 +814,7 @@
                     <tr>
                       <th>#</th>
                       <th>ID</th>
+                      <th>Submitted On</th>
                       <th>Student Name</th>
                       <th>District</th>
                       <th>ITI Name</th>
@@ -835,6 +846,7 @@
               <select class="form-select form-select-sm" id="adminTradeFilter" onchange="renderAdminTable()">
                 <option value="ALL">All Trades</option>
               </select>
+              <input type="date" class="form-control form-control-sm" id="adminDateFilter" style="width:auto;" title="Filter by Submission Date" aria-label="Filter by Submission Date" onchange="renderAdminTable()">
               <button class="btn-orange" data-bs-toggle="modal" data-bs-target="#importModal">⬆ Import CSV/JSON</button>
               <button class="btn-excel" onclick="exportAllWorkbookExcel()">📊 Export Full Excel</button>
               <button class="btn-logout" onclick="logoutAdmin()">↩ Logout</button>
@@ -847,6 +859,7 @@
                 <tr>
                   <th style="text-align:center; width:45px;">#</th>
                   <th>Submission ID</th>
+                  <th>Submission Date</th>
                   <th>Student Name</th>
                   <th>District</th>
                   <th>ITI Name</th>
@@ -1138,10 +1151,14 @@
         <img src="assets/nielit-logo.jpeg" alt="NIELIT" style="height:54px;width:auto;max-width:165px;object-fit:contain;background:#fff;padding:4px 8px;border-radius:6px;border:1px solid #cbd6e7;">
       </div>
 
-      <div style="margin:12px 24px 0;border:1px solid #cfd8e8;display:grid;grid-template-columns:1fr 1fr 1fr;">
+      <div style="margin:12px 24px 0;border:1px solid #cfd8e8;display:grid;grid-template-columns:1.1fr 1fr 0.9fr 1fr;">
         <div style="padding:7px 12px;background:#eef3fb;border-right:1px solid #cfd8e8;">
           <div style="font-size:8px;color:#6b768c;font-weight:700;">SUBMISSION ID</div>
           <div id="pdfId" style="font-size:12.5px;color:#172d6b;font-weight:800;"></div>
+        </div>
+        <div style="padding:7px 12px;background:#f8fafc;border-right:1px solid #cfd8e8;">
+          <div style="font-size:8px;color:#6b768c;font-weight:700;">SUBMISSION DATE</div>
+          <div id="pdfSubmissionDate" style="font-size:12.5px;color:#172d6b;font-weight:800;"></div>
         </div>
         <div style="padding:7px 12px;background:#fff8f1;border-right:1px solid #cfd8e8;">
           <div style="font-size:8px;color:#6b768c;font-weight:700;">SESSION</div>
@@ -1544,6 +1561,9 @@
       <div class="success-id-card">
         <div style="font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:rgba(255,255,255,0.68);">Submission ID</div>
         <div class="success-id-value" id="successId">ITI-PB-000000</div>
+        <div style="font-size:12px; color:rgba(255,255,255,0.82); margin-top:6px;">
+          📅 Submitted On: <strong id="successDate">—</strong>
+        </div>
       </div>
       <div class="d-flex gap-2 justify-content-center flex-wrap">
         <button class="cta-primary" id="successPdfBtn" style="padding:11px 22px; font-size:14px;">📄 Download PDF Slip</button>
