@@ -44,7 +44,14 @@ const DEFAULT_ITIS = [
   ['5', 'S.A.S NAGAR', 'Govt. ITI (W) Kharar', 'Govt. ITI (Women)'],
   ['6', 'S.A.S NAGAR', 'Govt. ITI (W) S.B.S', 'Govt. ITI (Women)'],
   ['7', 'S.A.S NAGAR', 'Govt. ITI (W) SAS Nagar (Mohali)', 'Govt. ITI (Women)'],
-  ['8', 'SBS NAGAR', 'Govt. ITI (W) SBS Nagar', 'Govt. ITI (Women)']
+  ['8', 'SBS NAGAR', 'Govt. ITI (W) SBS Nagar', 'Govt. ITI (Women)'],
+  ['9', 'AMRITSAR', 'Govt. Art & Craft Teacher Training Institute Amritsar', 'Govt. ITI'],
+  ['10', 'FARIDKOT', 'Govt. I.T.I. (W) Jaiton', 'Govt. ITI (Women)'],
+  ['11', 'FARIDKOT', 'Govt. I.T.I. (W) Kotakpura', 'Govt. ITI (Women)'],
+  ['12', 'FATEHGARH SAHIB', 'Govt. I.T.I. (W) Sirhind at Jalbehra', 'Govt. ITI (Women)'],
+  ['13', 'GURDASPUR', 'Govt. I.T.I. (W) Gurdaspur', 'Govt. ITI (Women)'],
+  ['14', 'LUDHIANA', 'Govt. I.T.I. (W) Khanna Bullepur', 'Govt. ITI (Women)'],
+  ['15', 'LUDHIANA', 'Govt. I.T.I. (W) Samrala', 'Govt. ITI (Women)']
 ];
 
 /** Run this function once in the Apps Script Editor to authorize Google Drive access. */

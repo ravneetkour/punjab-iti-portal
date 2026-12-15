@@ -63,7 +63,14 @@ window.RAW_PUNJAB_ITIS = [
   ["", "S.A.S NAGAR", "Govt. ITI (W) Kharar", "Govt. ITI (Women)"],
   ["", "S.A.S NAGAR", "Govt. ITI (W) S.B.S", "Govt. ITI (Women)"],
   ["", "S.A.S NAGAR", "Govt. ITI (W) SAS Nagar (Mohali)", "Govt. ITI (Women)"],
-  ["", "SBS NAGAR", "Govt. ITI (W) SBS Nagar", "Govt. ITI (Women)"]
+  ["", "SBS NAGAR", "Govt. ITI (W) SBS Nagar", "Govt. ITI (Women)"],
+  ["", "AMRITSAR", "Govt. Art & Craft Teacher Training Institute Amritsar", "Govt. ITI"],
+  ["", "FARIDKOT", "Govt. I.T.I. (W) Jaiton", "Govt. ITI (Women)"],
+  ["", "FARIDKOT", "Govt. I.T.I. (W) Kotakpura", "Govt. ITI (Women)"],
+  ["", "FATEHGARH SAHIB", "Govt. I.T.I. (W) Sirhind at Jalbehra", "Govt. ITI (Women)"],
+  ["", "GURDASPUR", "Govt. I.T.I. (W) Gurdaspur", "Govt. ITI (Women)"],
+  ["", "LUDHIANA", "Govt. I.T.I. (W) Khanna Bullepur", "Govt. ITI (Women)"],
+  ["", "LUDHIANA", "Govt. I.T.I. (W) Samrala", "Govt. ITI (Women)"]
 ];
 
 window.DEFAULT_PUNJAB_ITIS = window.RAW_PUNJAB_ITIS.map((r, idx) => ({

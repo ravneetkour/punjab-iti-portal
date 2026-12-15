@@ -6,6 +6,7 @@
 
 const LOCAL_STORAGE_KEY = 'punjab_iti_students_v1';
 const ITI_COLLEGES_STORAGE_KEY = 'punjab_iti_custom_colleges_v1';
+const REMOVED_DEFAULT_ITIS_KEY = 'punjab_iti_removed_defaults_v1';
 const HIGHLIGHTS_STORAGE_KEY = 'punjab_iti_highlights_v1';
 const CLOUD_API_STORAGE_KEY = 'punjab_iti_cloud_url';
 const STATIC_ADMIN_KEY = 'punjab_iti_admin_creds';
@@ -523,6 +524,25 @@ function getActiveItiList() {
   return window.ITI_MASTER_DATA || window.DEFAULT_PUNJAB_ITIS || [];
 }
 
+function itiRecordKey(item) {
+  return `${String(item?.district || '').trim().toUpperCase()}||${String(item?.itiName || '').trim().toLowerCase()}`;
+}
+
+function getRemovedDefaultItiKeys() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(REMOVED_DEFAULT_ITIS_KEY) || '[]');
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function mergeDefaultItisIntoList(list) {
+  const removed = getRemovedDefaultItiKeys();
+  const defaults = (window.DEFAULT_PUNJAB_ITIS || []).filter(d => !removed.has(itiRecordKey(d)));
+  return mergeItiLists(Array.isArray(list) ? list : [], defaults, false).merged;
+}
+
 async function loadItiColleges() {
   const base = getApiBase();
   if (isCloudGas(base)) {
@@ -531,9 +551,10 @@ async function loadItiColleges() {
       if (res.ok) {
         const json = await res.json();
         if (json && json.status === 'success' && Array.isArray(json.itis)) {
-          window.ITI_MASTER_DATA = json.itis;
-          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(json.itis));
-          return json.itis;
+          const merged = mergeDefaultItisIntoList(json.itis);
+          window.ITI_MASTER_DATA = merged;
+          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(merged));
+          return merged;
         }
       }
     } catch (e) { /* fall back to local cache / default */ }
@@ -543,9 +564,10 @@ async function loadItiColleges() {
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list)) {
-          window.ITI_MASTER_DATA = list;
-          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(list));
-          return list;
+          const merged = mergeDefaultItisIntoList(list);
+          window.ITI_MASTER_DATA = merged;
+          localStorage.setItem(ITI_COLLEGES_STORAGE_KEY, JSON.stringify(merged));
+          return merged;
         }
       }
     } catch (e) { /* fall back to local cache / default */ }
@@ -553,11 +575,12 @@ async function loadItiColleges() {
   try {
     const saved = JSON.parse(localStorage.getItem(ITI_COLLEGES_STORAGE_KEY) || 'null');
     if (Array.isArray(saved) && saved.length) {
-      window.ITI_MASTER_DATA = saved;
-      return saved;
+      const merged = mergeDefaultItisIntoList(saved);
+      window.ITI_MASTER_DATA = merged;
+      return merged;
     }
   } catch (e) { /* ignore parse error */ }
-  window.ITI_MASTER_DATA = (window.DEFAULT_PUNJAB_ITIS || []).map(x => ({ ...x }));
+  window.ITI_MASTER_DATA = mergeDefaultItisIntoList([]);
   return window.ITI_MASTER_DATA;
 }
 
@@ -1933,6 +1956,9 @@ async function handleRemoveItiCollege(idx, dbId) {
   const target = list[idx];
   if (!target || !confirm(`Remove "${target.itiName}" from college dropdown?`)) return;
   try {
+    const removed = getRemovedDefaultItiKeys();
+    removed.add(itiRecordKey(target));
+    localStorage.setItem(REMOVED_DEFAULT_ITIS_KEY, JSON.stringify([...removed]));
     const base = getApiBase();
     if (isCloudGas(base)) {
       const updated = list.filter((_, i) => i !== idx);
@@ -1967,9 +1993,10 @@ async function handleRemoveItiCollege(idx, dbId) {
 }
 
 async function resetDefaultItiColleges() {
-  if (!confirm('Restore the default 8 Punjab ITI colleges list?')) return;
+  const defaults = (window.DEFAULT_PUNJAB_ITIS || []).map(x => ({ ...x }));
+  if (!confirm(`Restore the default ${defaults.length} Punjab ITI colleges list?`)) return;
   try {
-    const defaults = (window.DEFAULT_PUNJAB_ITIS || []).map(x => ({ ...x }));
+    localStorage.removeItem(REMOVED_DEFAULT_ITIS_KEY);
     await persistItiCollegeChanges(defaults, { reset: true });
     setItiSettingsMsg(`✅ Restored default ${defaults.length} ITI colleges.`);
   } catch (err) {

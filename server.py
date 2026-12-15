@@ -143,8 +143,8 @@ def init_db():
             )
             """
         )
-        if conn.execute("SELECT COUNT(*) FROM iti_colleges").fetchone()[0] == 0:
-            seed_default_itis(conn)
+        # Ensure all default ITI colleges exist (INSERT OR IGNORE avoids duplicates)
+        seed_default_itis(conn)
 
         # Portal highlights / gallery photos table
         conn.execute(
@@ -178,6 +178,13 @@ DEFAULT_ITI_COLLEGES = [
     ("S.A.S NAGAR", "Govt. ITI (W) S.B.S", "Govt. ITI (Women)"),
     ("S.A.S NAGAR", "Govt. ITI (W) SAS Nagar (Mohali)", "Govt. ITI (Women)"),
     ("SBS NAGAR", "Govt. ITI (W) SBS Nagar", "Govt. ITI (Women)"),
+    ("AMRITSAR", "Govt. Art & Craft Teacher Training Institute Amritsar", "Govt. ITI"),
+    ("FARIDKOT", "Govt. I.T.I. (W) Jaiton", "Govt. ITI (Women)"),
+    ("FARIDKOT", "Govt. I.T.I. (W) Kotakpura", "Govt. ITI (Women)"),
+    ("FATEHGARH SAHIB", "Govt. I.T.I. (W) Sirhind at Jalbehra", "Govt. ITI (Women)"),
+    ("GURDASPUR", "Govt. I.T.I. (W) Gurdaspur", "Govt. ITI (Women)"),
+    ("LUDHIANA", "Govt. I.T.I. (W) Khanna Bullepur", "Govt. ITI (Women)"),
+    ("LUDHIANA", "Govt. I.T.I. (W) Samrala", "Govt. ITI (Women)"),
 ]
 
 
