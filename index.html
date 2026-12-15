@@ -383,14 +383,14 @@
                     <span class="field-error hidden" id="err-customIti">Please enter your ITI name.</span>
                   </div>
 
-                  <div class="col-md-7">
+                  <div class="col-md-5">
                     <label class="form-label">Trade / Course <span class="req">*</span></label>
                     <select class="form-select" id="tradeSelect" required>
                       <option value="">— Select Trade —</option>
                     </select>
                     <span class="field-error hidden" id="err-trade">Please select a trade.</span>
                   </div>
-                  <div class="col-md-5">
+                  <div class="col-md-3">
                     <label class="form-label">Session <span class="req">*</span></label>
                     <select class="form-select" id="sessionSelect" required>
                       <option value="">— Select Session —</option>
@@ -401,6 +401,17 @@
                       <option value="2026-27">2026-27</option>
                     </select>
                     <span class="field-error hidden" id="err-session">Please select session.</span>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label">Batch <span class="req">*</span></label>
+                    <select class="form-select" id="batchSelect" required>
+                      <option value="">— Select Batch —</option>
+                      <option value="Batch 1">Batch 1 (Previous / up to 12 Dec)</option>
+                      <option value="Batch 2">Batch 2</option>
+                      <option value="Batch 3">Batch 3</option>
+                      <option value="Batch 4">Batch 4</option>
+                    </select>
+                    <span class="field-error hidden" id="err-batch">Please select batch.</span>
                   </div>
                 </div>
               </div>
@@ -622,15 +633,15 @@
           <!-- Multi-Filter Bar -->
           <div class="classify-filter-panel">
             <div class="row g-2">
-              <div class="col-md-3">
-                <input type="text" class="form-control form-control-sm" id="cfSearch" placeholder="🔍 Search name, roll no, mobile, ITI..." oninput="applyClassification()">
+              <div class="col-md-2">
+                <input type="text" class="form-control form-control-sm" id="cfSearch" placeholder="🔍 Search name, mobile, ITI..." oninput="applyClassification()">
               </div>
               <div class="col-md-2">
                 <select class="form-select form-select-sm" id="cfDistrict" onchange="applyClassification()">
                   <option value="">All Districts (23)</option>
                 </select>
               </div>
-              <div class="col-md-3">
+              <div class="col-md-2">
                 <select class="form-select form-select-sm" id="cfTrade" onchange="applyClassification()">
                   <option value="">All Trades</option>
                 </select>
@@ -678,6 +689,15 @@
                   <option value="2025-26">2025-26</option>
                   <option value="2025-27">2025-27</option>
                   <option value="2026-27">2026-27</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select class="form-select form-select-sm" id="cfBatch" onchange="applyClassification()">
+                  <option value="">All Batches</option>
+                  <option value="Batch 1">Batch 1</option>
+                  <option value="Batch 2">Batch 2</option>
+                  <option value="Batch 3">Batch 3</option>
+                  <option value="Batch 4">Batch 4</option>
                 </select>
               </div>
               <div class="col-md-2">
@@ -733,6 +753,7 @@
                 <button class="dim-pill" data-dim="areaType" onclick="setGroupDim('areaType')">🌾 Rural/Urban</button>
                 <button class="dim-pill" data-dim="careerGoal" onclick="setGroupDim('careerGoal')">💼 Career Goal</button>
                 <button class="dim-pill" data-dim="session" onclick="setGroupDim('session')">📅 Session</button>
+                <button class="dim-pill" data-dim="batch" onclick="setGroupDim('batch')">🏷️ Batch</button>
                 <button class="dim-pill" data-dim="submissionDate" onclick="setGroupDim('submissionDate')">🗓️ Submission Date</button>
                 <button class="dim-pill" data-dim="itiName" onclick="setGroupDim('itiName')">🏫 ITI Institute</button>
               </div>
@@ -777,6 +798,7 @@
                     <option value="itiType">ITI Type</option>
                     <option value="category">Social Category</option>
                     <option value="careerGoal">Career Goal</option>
+                    <option value="batch">Batch</option>
                     <option value="submissionDate">Submission Date</option>
                   </select>
                 </div>
@@ -789,6 +811,7 @@
                     <option value="itiType">ITI Type</option>
                     <option value="careerGoal">Career Goal</option>
                     <option value="tradeCode">Trade Code</option>
+                    <option value="batch">Batch</option>
                     <option value="submissionDate">Submission Date</option>
                   </select>
                 </div>
@@ -815,6 +838,7 @@
                       <th>#</th>
                       <th>ID</th>
                       <th>Submitted On</th>
+                      <th>Batch</th>
                       <th>Student Name</th>
                       <th>District</th>
                       <th>ITI Name</th>
@@ -846,6 +870,13 @@
               <select class="form-select form-select-sm" id="adminTradeFilter" onchange="renderAdminTable()">
                 <option value="ALL">All Trades</option>
               </select>
+              <select class="form-select form-select-sm" id="adminBatchFilter" onchange="renderAdminTable()">
+                <option value="ALL">All Batches</option>
+                <option value="Batch 1">Batch 1</option>
+                <option value="Batch 2">Batch 2</option>
+                <option value="Batch 3">Batch 3</option>
+                <option value="Batch 4">Batch 4</option>
+              </select>
               <input type="date" class="form-control form-control-sm" id="adminDateFilter" style="width:auto;" title="Filter by Submission Date" aria-label="Filter by Submission Date" onchange="renderAdminTable()">
               <button class="btn-orange" data-bs-toggle="modal" data-bs-target="#importModal">⬆ Import CSV/JSON</button>
               <button class="btn-excel" onclick="exportAllWorkbookExcel()">📊 Export Full Excel</button>
@@ -860,6 +891,7 @@
                   <th style="text-align:center; width:45px;">#</th>
                   <th>Submission ID</th>
                   <th>Submission Date</th>
+                  <th>Batch</th>
                   <th>Student Name</th>
                   <th>District</th>
                   <th>ITI Name</th>
@@ -1193,7 +1225,7 @@
           <div style="background:#f47920;color:#fff;padding:7px 12px;font-size:10.5px;font-weight:800;letter-spacing:1.2px;">02 &nbsp; ITI &amp; TRADE CLASSIFICATION DETAILS</div>
           <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
             <tr style="background:#fff9f3;"><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Name</td><td id="pdfItiName" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:800;color:#172d6b;"></td></tr>
-            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Type</td><td id="pdfItiType" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
+            <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">ITI Type</td><td id="pdfItiType" style="width:30%;padding:8px 10px;border:1px solid #f1d8c0;"></td><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Batch</td><td id="pdfBatch" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:800;color:#172d6b;"></td></tr>
             <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Trade / Course</td><td id="pdfTrade" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;"></td></tr>
             <tr><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">PRN No. (SIDH)</td><td id="pdfPrnNo" style="width:30%;padding:8px 10px;border:1px solid #f1d8c0;"></td><td style="width:20%;padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">APAAR ID</td><td id="pdfApaarNo" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
             <tr style="background:#fff9f3;"><td style="padding:8px 10px;border:1px solid #f1d8c0;font-weight:700;">Career Goal</td><td id="pdfCareer" colspan="3" style="padding:8px 10px;border:1px solid #f1d8c0;"></td></tr>
@@ -1303,9 +1335,19 @@
                 <label class="form-label">ITI Name *</label>
                 <input type="text" class="form-control form-control-sm" id="editItiName" required>
               </div>
-              <div class="col-md-6">
+              <div class="col-md-4">
                 <label class="form-label">Trade *</label>
                 <select class="form-select form-select-sm" id="editTrade" required></select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label">Batch *</label>
+                <select class="form-select form-select-sm" id="editBatch" required>
+                  <option value="">— Select —</option>
+                  <option value="Batch 1">Batch 1</option>
+                  <option value="Batch 2">Batch 2</option>
+                  <option value="Batch 3">Batch 3</option>
+                  <option value="Batch 4">Batch 4</option>
+                </select>
               </div>
               <div class="col-md-3">
                 <label class="form-label">Gender *</label>
@@ -1562,7 +1604,7 @@
         <div style="font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:rgba(255,255,255,0.68);">Submission ID</div>
         <div class="success-id-value" id="successId">ITI-PB-000000</div>
         <div style="font-size:12px; color:rgba(255,255,255,0.82); margin-top:6px;">
-          📅 Submitted On: <strong id="successDate">—</strong>
+          🏷️ Batch: <strong id="successBatch">—</strong> &nbsp;&bull;&nbsp; 📅 Submitted On: <strong id="successDate">—</strong>
         </div>
       </div>
       <div class="d-flex gap-2 justify-content-center flex-wrap">

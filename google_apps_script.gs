@@ -26,8 +26,10 @@ const HEADERS = [
   'tradeCode', 'tradeName', 'tradeSector', 'session', 'name', 'fatherName',
   'motherName', 'dob', 'gender', 'category', 'aadhaar', 'prnNo', 'apaarNo',
   'areaType', 'careerGoal', 'mobile', 'email', 'address', 'pinCode',
-  'photoBase64', 'photoDriveUrl', 'submissionDate'
+  'photoBase64', 'photoDriveUrl', 'submissionDate', 'batch'
 ];
+
+const BATCH_1_CUTOFF_ISO = '2026-12-12';
 
 const HIGHLIGHT_HEADERS = [
   'id', 'title', 'category', 'itiName', 'district', 'caption',
@@ -163,6 +165,27 @@ function formatIstDate(val) {
   }
 }
 
+function formatIstIsoDate(val) {
+  try {
+    const str = String(val || '').trim();
+    const dmy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (dmy) return dmy[3] + '-' + dmy[2] + '-' + dmy[1];
+    const dt = val instanceof Date ? val : (str ? new Date(str) : null);
+    if (!dt || isNaN(dt.getTime())) return '';
+    return Utilities.formatDate(dt, 'Asia/Kolkata', 'yyyy-MM-dd');
+  } catch (e) {
+    return '';
+  }
+}
+
+function resolveAutoBatch(rec) {
+  const existing = String((rec && rec.batch) || '').trim();
+  if (existing) return existing;
+  const iso = formatIstIsoDate((rec && (rec.submissionDate || rec.timestamp)) || '');
+  if (iso && iso <= BATCH_1_CUTOFF_ISO) return 'Batch 1';
+  return '';
+}
+
 function sheetRowsToObjects(sheet, reverseOrder) {
   const rows = sheet.getDataRange().getValues();
   if (rows.length <= 1) return [];
@@ -202,6 +225,7 @@ function doGet(e) {
       if (!s.submissionDate && s.timestamp) {
         s.submissionDate = formatIstDate(s.timestamp);
       }
+      s.batch = resolveAutoBatch(s);
       return s;
     });
     return jsonOut(students);
@@ -345,6 +369,7 @@ function doPost(e) {
       const ts = now.toISOString();
       const submissionDate = String(body.submissionDate || '').trim() || formatIstDate(now);
       const record = { ...body, id, timestamp: ts, submissionDate, state: 'PUNJAB' };
+      record.batch = resolveAutoBatch(record);
       if (record.photoBase64) {
         const saved = saveImageToDrive(record.photoBase64, DRIVE_STUDENT_FOLDER, id + '_' + String(record.name || 'Student'));
         record.photoBase64 = saved.viewUrl;

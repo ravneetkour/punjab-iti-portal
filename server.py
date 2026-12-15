@@ -23,6 +23,7 @@ PORT = int(os.environ.get("PORT", 8080))
 HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
 ADMIN_TOKENS = set()
 IST = timezone(timedelta(hours=5, minutes=30))
+BATCH_1_CUTOFF_ISO = "2026-12-12"
 
 
 def format_ist_date(ts_str=None):
@@ -36,6 +37,35 @@ def format_ist_date(ts_str=None):
     except Exception:
         pass
     return datetime.now(IST).strftime("%d-%m-%Y")
+
+
+def parse_ist_iso_date(ts_str=None, sub_date_str=None):
+    """Returns YYYY-MM-DD in IST from submissionDate or timestamp."""
+    s = str(sub_date_str or "").strip()
+    if len(s) == 10 and s[2] == "-" and s[5] == "-":
+        return f"{s[6:10]}-{s[3:5]}-{s[0:2]}"
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        return s
+    if ts_str:
+        try:
+            dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(IST).strftime("%Y-%m-%d")
+        except Exception:
+            pass
+    return ""
+
+
+def resolve_auto_batch(batch_val, ts_str=None, sub_date_str=None):
+    """Auto-assigns Batch 1 to records submitted on or before 12 Dec 2026 when batch is empty."""
+    cleaned = str(batch_val or "").strip()
+    if cleaned:
+        return cleaned
+    iso_date = parse_ist_iso_date(ts_str, sub_date_str)
+    if iso_date and iso_date <= BATCH_1_CUTOFF_ISO:
+        return "Batch 1"
+    return ""
 
 
 def hash_password(password, salt=None):
@@ -101,16 +131,25 @@ def init_db():
                 pinCode TEXT DEFAULT '',
                 photoBase64 TEXT DEFAULT '',
                 sigBase64 TEXT DEFAULT '',
-                submissionDate TEXT DEFAULT ''
+                submissionDate TEXT DEFAULT '',
+                batch TEXT DEFAULT ''
             )
             """
         )
         # Ensure columns exist on existing DBs
-        for col in ("prnNo", "apaarNo", "submissionDate"):
+        for col in ("prnNo", "apaarNo", "submissionDate", "batch"):
             try:
                 conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT DEFAULT ''")
             except sqlite3.OperationalError:
                 pass
+        # Backfill Batch 1 for existing records submitted on or before 12 Dec 2026
+        rows_missing_batch = conn.execute(
+            "SELECT id, timestamp, submissionDate FROM students WHERE batch IS NULL OR TRIM(batch) = ''"
+        ).fetchall()
+        for row in rows_missing_batch:
+            auto_b = resolve_auto_batch("", row["timestamp"], row["submissionDate"])
+            if auto_b:
+                conn.execute("UPDATE students SET batch = ? WHERE id = ?", (auto_b, row["id"]))
 
         # Admin credentials table
         conn.execute(
@@ -222,6 +261,7 @@ def seed_sample_students(conn):
 
     now = datetime.now(timezone.utc).isoformat()
     sub_date = format_ist_date(now)
+    seed_batch = resolve_auto_batch("", now, sub_date) or "Batch 1"
     used_ids = set()
     seq = 1
     for district, iti_code, iti_name, iti_type, default_gender, count in user_iti_slots:
@@ -236,13 +276,13 @@ def seed_sample_students(conn):
                     tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                     rollNo, name, fatherName, motherName, dob, gender, category,
                     qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                    mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
-                ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, 'COPA', 'Computer Operator & Programming Assistant (COPA)', 'IT & Computing', '2025-26', '', '', '', ?, 'Pending Father Name', '', '01-01-2005', ?, 'General', '', '', 'Rural', 'Job Placement', ?, '', '', '9000000000', '', ?, '', '', '', ?)
+                    mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate, batch
+                ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, 'COPA', 'Computer Operator & Programming Assistant (COPA)', 'IT & Computing', '2025-26', '', '', '', ?, 'Pending Father Name', '', '01-01-2005', ?, 'General', '', '', 'Rural', 'Job Placement', ?, '', '', '9000000000', '', ?, '', '', '', ?, ?)
                 """,
                 (
                     sid, now, district, iti_code, iti_name, iti_type,
                     student_name, default_gender, f"99990000{seq:04d}",
-                    f"{iti_name}, Dist. {district.title()}, Punjab", sub_date
+                    f"{iti_name}, Dist. {district.title()}, Punjab", sub_date, seed_batch
                 ),
             )
             seq += 1
@@ -316,6 +356,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                     d = dict(r)
                     if not d.get("submissionDate") and d.get("timestamp"):
                         d["submissionDate"] = format_ist_date(d["timestamp"])
+                    d["batch"] = resolve_auto_batch(d.get("batch"), d.get("timestamp"), d.get("submissionDate"))
                     if not is_admin:
                         # Mask sensitive identifiers for public visitors
                         aa = str(d.get("aadhaar") or "")
@@ -453,6 +494,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                 sid = generate_id(existing)
                 ts = datetime.now(timezone.utc).isoformat()
                 sub_date = str(body.get("submissionDate", "")).strip() or format_ist_date(ts)
+                batch_val = resolve_auto_batch(body.get("batch", ""), ts, sub_date)
                 conn.execute(
                     """
                     INSERT INTO students (
@@ -460,8 +502,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                         tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                         rollNo, name, fatherName, motherName, dob, gender, category,
                         qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                        mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
-                    ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate, batch
+                    ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sid, ts,
@@ -491,6 +533,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                         str(body.get("photoBase64", "")),
                         str(body.get("sigBase64", "")),
                         sub_date,
+                        batch_val,
                     ),
                 )
                 conn.commit()
@@ -516,6 +559,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                     existing.add(sid)
                     rec_ts = rec.get("timestamp", ts)
                     rec_sub_date = str(rec.get("submissionDate") or "").strip() or format_ist_date(rec_ts)
+                    rec_batch = resolve_auto_batch(rec.get("batch", ""), rec_ts, rec_sub_date)
                     conn.execute(
                         """
                         INSERT INTO students (
@@ -523,8 +567,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
                             tradeCode, tradeName, tradeSector, session, yearLevel, shift,
                             rollNo, name, fatherName, motherName, dob, gender, category,
                             qualification, marksPct, areaType, careerGoal, aadhaar, prnNo, apaarNo,
-                            mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate
-                        ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)
+                            mobile, email, address, pinCode, photoBase64, sigBase64, submissionDate, batch
+                        ) VALUES (?, ?, 'PUNJAB', ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
                         """,
                         (
                             sid, rec_ts,
@@ -552,6 +596,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
                             str(rec.get("address", "")).strip(),
                             str(rec.get("pinCode", "")).strip(),
                             rec_sub_date,
+                            rec_batch,
                         ),
                     )
                     inserted += 1
@@ -603,7 +648,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
 
         editable_fields = [
             "district", "itiCode", "itiName", "itiType", "tradeCode", "tradeName",
-            "tradeSector", "session", "name", "fatherName", "motherName", "dob",
+            "tradeSector", "session", "batch", "name", "fatherName", "motherName", "dob",
             "gender", "category", "areaType", "careerGoal", "aadhaar", "prnNo",
             "apaarNo", "mobile", "email", "address", "pinCode", "photoBase64"
         ]

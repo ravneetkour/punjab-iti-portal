@@ -216,13 +216,25 @@ function getSubmissionIsoDateKey(s) {
   }
 }
 
+const BATCH_1_CUTOFF_ISO = '2026-12-12';
+
+function resolveStudentBatch(s) {
+  const existing = String(s?.batch || '').trim();
+  if (existing) return existing;
+  const isoKey = getSubmissionIsoDateKey(s);
+  if (isoKey && isoKey <= BATCH_1_CUTOFF_ISO) return 'Batch 1';
+  return '';
+}
+
 function normalizeStudentRecord(s) {
   if (!s || typeof s !== 'object') return s;
   const subDate = getStudentSubmissionDate(s);
-  return {
+  const normalized = {
     ...s,
     submissionDate: subDate === '—' ? '' : subDate
   };
+  normalized.batch = resolveStudentBatch(normalized);
+  return normalized;
 }
 
 function updateFormSubmissionDateBadge() {
@@ -934,6 +946,7 @@ function attachLiveValidation() {
         tradeName: tradeSel.value,
         tradeSector: tradeOpt?.dataset?.sector || '',
         session: document.getElementById('sessionSelect').value,
+        batch: document.getElementById('batchSelect').value,
         name: document.getElementById('studentName').value.trim(),
         fatherName: document.getElementById('fatherName').value.trim(),
         motherName: document.getElementById('motherName').value.trim(),
@@ -958,6 +971,8 @@ function attachLiveValidation() {
       lastCreatedStudent = created;
 
       document.getElementById('successId').textContent = created.id;
+      const successBatchEl = document.getElementById('successBatch');
+      if (successBatchEl) successBatchEl.textContent = created.batch || '—';
       const successDateEl = document.getElementById('successDate');
       if (successDateEl) successDateEl.textContent = getStudentSubmissionDateTime(created);
       document.getElementById('successPdfBtn').onclick = () => downloadPDF(created.id, created);
@@ -999,6 +1014,7 @@ function validateStudentForm() {
 
   if (!setFieldState('tradeSelect', 'err-trade', !!document.getElementById('tradeSelect').value)) ok = false;
   if (!setFieldState('sessionSelect', 'err-session', !!document.getElementById('sessionSelect').value)) ok = false;
+  if (!setFieldState('batchSelect', 'err-batch', !!document.getElementById('batchSelect').value)) ok = false;
 
   const sName = document.getElementById('studentName').value.trim();
   if (!setFieldState('studentName', 'err-name', sName.length >= 3 && /^[a-zA-Z\s.'-]+$/.test(sName))) ok = false;
@@ -1340,6 +1356,7 @@ const DIM_LABELS = {
   areaType: 'Area (Rural / Urban)',
   careerGoal: 'Career Goal',
   session: 'Session',
+  batch: 'Batch',
   itiName: 'ITI Institute',
   submissionDate: 'Submission Date'
 };
@@ -1358,6 +1375,7 @@ function applyClassification() {
   const gender = document.getElementById('cfGender')?.value || '';
   const area = document.getElementById('cfArea')?.value || '';
   const session = document.getElementById('cfSession')?.value || '';
+  const batch = document.getElementById('cfBatch')?.value || '';
   const career = document.getElementById('cfCareer')?.value || '';
   const subDate = document.getElementById('cfSubmissionDate')?.value || '';
 
@@ -1369,10 +1387,11 @@ function applyClassification() {
     if (gender && s.gender !== gender) return false;
     if (area && s.areaType !== area) return false;
     if (session && s.session !== session) return false;
+    if (batch && s.batch !== batch) return false;
     if (career && s.careerGoal !== career) return false;
     if (subDate && getSubmissionIsoDateKey(s) !== subDate) return false;
     if (q) {
-      const hay = `${s.id} ${s.submissionDate} ${s.name} ${s.fatherName} ${s.aadhaar} ${s.prnNo} ${s.apaarNo} ${s.mobile} ${s.district} ${s.itiName} ${s.tradeName} ${s.tradeCode}`.toLowerCase();
+      const hay = `${s.id} ${s.submissionDate} ${s.batch} ${s.name} ${s.fatherName} ${s.aadhaar} ${s.prnNo} ${s.apaarNo} ${s.mobile} ${s.district} ${s.itiName} ${s.tradeName} ${s.tradeCode}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1400,7 +1419,7 @@ function applyClassification() {
 }
 
 function resetClassificationFilters() {
-  ['cfSearch', 'cfDistrict', 'cfTrade', 'cfItiType', 'cfCategory', 'cfGender', 'cfArea', 'cfSession', 'cfCareer', 'cfSubmissionDate'].forEach(id => {
+  ['cfSearch', 'cfDistrict', 'cfTrade', 'cfItiType', 'cfCategory', 'cfGender', 'cfArea', 'cfSession', 'cfBatch', 'cfCareer', 'cfSubmissionDate'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -1536,7 +1555,7 @@ function renderMatrixView() {
 function renderFilteredListView() {
   const tbody = document.getElementById('classifyListBody');
   if (!filteredStudents.length) {
-    tbody.innerHTML = '<tr><td colspan="11" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="text-center py-4 text-muted">No students match the selected filters.</td></tr>';
     return;
   }
   tbody.innerHTML = filteredStudents.map((s, idx) => {
@@ -1548,6 +1567,7 @@ function renderFilteredListView() {
       <td>${idx + 1}</td>
       <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
       <td title="${subDateTime}" style="white-space:nowrap;">${subDate}</td>
+      <td><span class="badge bg-warning-subtle text-dark border border-warning-subtle">${escapeHtml(s.batch || '—')}</span></td>
       <td><strong>${escapeHtml(s.name)}</strong><br><small class="text-muted">S/o ${escapeHtml(s.fatherName)}</small></td>
       <td>${escapeHtml(s.district)}</td>
       <td style="max-width:190px;">${escapeHtml(s.itiName)}<br><small class="text-muted">${escapeHtml(s.itiType)}</small></td>
@@ -1566,9 +1586,9 @@ function renderFilteredListView() {
 // ── EXPORTS (EXCEL & CSV) ───────────────────────────────────────
 function studentRowsForSheet(arr) {
   return [
-    ['ID', 'Submission Date', 'District', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
+    ['ID', 'Submission Date', 'Batch', 'District', 'ITI Name', 'ITI Type', 'Trade Code', 'Trade Name', 'Session', 'Student Name', "Father's Name", "Mother's Name", 'DOB (DD-MM-YYYY)', 'Gender', 'Category', 'Aadhaar', 'PRN No (SIDH)', 'APAAR No', 'Area', 'Career Goal', 'Mobile', 'Email', 'Address', 'PIN'],
     ...arr.map(s => [
-      s.id, getStudentSubmissionDate(s), s.district, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
+      s.id, getStudentSubmissionDate(s), s.batch || '', s.district, s.itiName, s.itiType, s.tradeCode, s.tradeName, s.session,
       s.name, s.fatherName, s.motherName, formatDobDisplay(s.dob), s.gender, s.category,
       s.aadhaar, s.prnNo, s.apaarNo, s.areaType, s.careerGoal, s.mobile, s.email, s.address, s.pinCode
     ])
@@ -1646,6 +1666,7 @@ function exportAllWorkbookExcel() {
   };
 
   XLSX.utils.book_append_sheet(wb, makeDimSheet('district', 'District'), 'By District');
+  XLSX.utils.book_append_sheet(wb, makeDimSheet('batch', 'Batch'), 'By Batch');
   XLSX.utils.book_append_sheet(wb, makeDimSheet('tradeName', 'Trade'), 'By Trade');
   XLSX.utils.book_append_sheet(wb, makeDimSheet('category', 'Category'), 'By Category');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(studentRowsForSheet(allStudents)), 'All Students');
@@ -1740,10 +1761,12 @@ async function renderAdminTable() {
   await fetchStudents();
   const dist = document.getElementById('adminDistrictFilter')?.value || 'ALL';
   const trade = document.getElementById('adminTradeFilter')?.value || 'ALL';
+  const batchFilter = document.getElementById('adminBatchFilter')?.value || 'ALL';
   const dateFilter = document.getElementById('adminDateFilter')?.value || '';
   const rows = allStudents.filter(s =>
     (dist === 'ALL' || s.district === dist) &&
     (trade === 'ALL' || s.tradeName === trade) &&
+    (batchFilter === 'ALL' || s.batch === batchFilter) &&
     (!dateFilter || getSubmissionIsoDateKey(s) === dateFilter)
   );
 
@@ -1755,6 +1778,7 @@ async function renderAdminTable() {
       <td style="text-align:center;">${idx + 1}</td>
       <td><span class="id-badge">${escapeHtml(s.id)}</span></td>
       <td title="${subDateTime}" style="white-space:nowrap;">${subDate}</td>
+      <td><span class="badge bg-warning-subtle text-dark border border-warning-subtle">${escapeHtml(s.batch || '—')}</span></td>
       <td><strong>${escapeHtml(s.name)}</strong></td>
       <td>${escapeHtml(s.district)}</td>
       <td style="max-width:190px;">${escapeHtml(s.itiName)}</td>
@@ -1768,7 +1792,7 @@ async function renderAdminTable() {
         <button class="btn-del" onclick="handleDeleteStudent('${escapeHtml(s.id)}')">🗑</button>
       </td>
     </tr>`;
-  }).join('') || '<tr><td colspan="10" class="text-center py-4 text-muted">No student records found.</td></tr>';
+  }).join('') || '<tr><td colspan="11" class="text-center py-4 text-muted">No student records found.</td></tr>';
 }
 
 function loadAdminSettingsView() {
@@ -2750,6 +2774,7 @@ function viewStudentModal(id) {
       <div>
         <div class="mb-1 d-flex align-items-center gap-2 flex-wrap">
           <span class="id-badge">${escapeHtml(s.id)}</span>
+          <span class="badge bg-warning-subtle text-dark border border-warning-subtle">🏷️ ${escapeHtml(s.batch || '—')}</span>
           <span class="badge bg-primary-subtle text-primary border border-primary-subtle">📅 Submitted: ${escapeHtml(getStudentSubmissionDateTime(s))}</span>
         </div>
         <h5 class="mb-0 fw-bold">${escapeHtml(s.name)}</h5>
@@ -2824,6 +2849,8 @@ function openEditModal(id) {
   document.getElementById('editDistrict').value = s.district || '';
   document.getElementById('editItiName').value = s.itiName || '';
   document.getElementById('editTrade').value = s.tradeName || '';
+  const editBatchEl = document.getElementById('editBatch');
+  if (editBatchEl) editBatchEl.value = s.batch || '';
   document.getElementById('editGender').value = s.gender || 'Female';
   document.getElementById('editCategory').value = s.category || 'General';
   document.getElementById('editAadhaar').value = s.aadhaar || '';
@@ -2868,6 +2895,7 @@ document.addEventListener('DOMContentLoaded', () => {
         tradeName: tradeEl.value,
         tradeCode: tradeOpt?.dataset?.code || '',
         tradeSector: tradeOpt?.dataset?.sector || '',
+        batch: document.getElementById('editBatch')?.value || '',
         gender: document.getElementById('editGender').value,
         category: document.getElementById('editCategory').value,
         aadhaar,
@@ -2911,6 +2939,7 @@ async function downloadPDF(id, directRecord = null) {
   setText('pdfCatArea', `${item.category || '—'} | ${item.areaType || '—'}`);
   setText('pdfItiName', item.itiName);
   setText('pdfItiType', item.itiType || '—');
+  setText('pdfBatch', item.batch || '—');
   setText('pdfTrade', item.tradeName);
   setText('pdfPrnNo', item.prnNo || '—');
   setText('pdfApaarNo', item.apaarNo || '—');
